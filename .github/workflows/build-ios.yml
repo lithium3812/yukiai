@@ -1,0 +1,33 @@
+name: Build iOS (simulator, unsigned)
+
+# Verifies the iOS side compiles. Manual trigger only: macOS runners consume
+# private-repo Actions minutes at 10x the Linux rate, so this runs on demand
+# rather than on every push. No code signing is involved (simulator build);
+# installing on a physical iPhone goes through TestFlight or a local Mac.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Test
+        run: flutter test
+
+      - name: Build iOS simulator (debug, no signing)
+        run: flutter build ios --simulator --debug
