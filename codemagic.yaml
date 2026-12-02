@@ -1,0 +1,51 @@
+# Codemagic CI: build the iOS app on a cloud Mac and publish to TestFlight.
+# No local Mac required. Code signing is automatic via the App Store Connect
+# integration named "SkiMeetup" (created in Codemagic UI > Teams > Integrations).
+#
+# Prerequisites (one-time, by the account owner):
+#   1. Apple Developer Program membership (personal account)
+#   2. App record in App Store Connect with bundle ID app.maeken.skiMeetup
+#   3. App Store Connect API key registered in Codemagic as integration "SkiMeetup"
+workflows:
+  ios-testflight:
+    name: iOS TestFlight
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: SkiMeetup
+    environment:
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: app.maeken.skiMeetup
+      vars:
+        BUNDLE_ID: "app.maeken.skiMeetup"
+      flutter: 3.50.1
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Apply code signing profiles to the Xcode project
+        script: |
+          xcode-project use-profiles
+      - name: Get Flutter packages
+        script: |
+          flutter pub get
+      - name: Analyze
+        script: |
+          flutter analyze
+      - name: Run tests
+        script: |
+          flutter test
+      - name: Build IPA and bump build number from TestFlight
+        script: |
+          LATEST=$(app-store-connect get-latest-testflight-build-number "$BUNDLE_ID")
+          BUILD_NUM=$((${LATEST:-0} + 1))
+          echo "Using build number: $BUILD_NUM"
+          flutter build ipa --release \
+            --build-number="$BUILD_NUM" \
+            --export-options-plist=/Users/builder/export_options.plist
+    artifacts:
+      - build/ios/ipa/*.ipa
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
