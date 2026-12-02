@@ -49,3 +49,30 @@ workflows:
       app_store_connect:
         auth: integration
         submit_to_testflight: true
+
+  # Compile-only check that needs no Apple Developer account, no signing and
+  # no App Store Connect integration. Proves the iOS native build (Xcode +
+  # CocoaPods) succeeds before the first signed TestFlight build.
+  ios-compile-check:
+    name: iOS Compile Check
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      flutter: 3.50.1
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Get Flutter packages
+        script: |
+          flutter pub get
+      - name: Analyze
+        script: |
+          flutter analyze
+      - name: Run tests
+        script: |
+          flutter test
+      - name: Build iOS without code signing
+        script: |
+          flutter build ios --release --no-codesign
+    artifacts:
+      - build/ios/iphoneos/*.app
