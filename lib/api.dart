@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart' hide Session;
 
+import 'device_id.dart';
 import 'models.dart';
 
 /// An error reported by the backend RPC layer. [code] is either the
@@ -43,9 +44,12 @@ String friendlyErrorMessage(String code) {
 /// Thin wrapper over the Supabase RPC functions that make up the
 /// backend contract. All data access goes through here.
 class MeetupApi {
-  MeetupApi([SupabaseClient? client]) : _client = client;
+  MeetupApi([SupabaseClient? client, DeviceIdStore? deviceIdStore])
+    : _client = client,
+      _deviceIdStore = deviceIdStore ?? DeviceIdStore();
 
   SupabaseClient? _client;
+  final DeviceIdStore _deviceIdStore;
 
   SupabaseClient get _rpc => _client ??= Supabase.instance.client;
 
@@ -68,7 +72,11 @@ class MeetupApi {
   }
 
   Future<Session> createGroup(String name) async {
-    final result = await _call('create_group', {'p_name': name});
+    final result = await _call('create_group', {
+      'p_name': name,
+      // ADR-005: anonymous device ID for repeat-usage measurement.
+      'p_device_id': await _deviceIdStore.getOrCreate(),
+    });
     return Session.fromRpcResult(result, name: name);
   }
 
@@ -76,6 +84,8 @@ class MeetupApi {
     final result = await _call('join_group', {
       'p_group_token': groupToken,
       'p_name': name,
+      // ADR-005: anonymous device ID for repeat-usage measurement.
+      'p_device_id': await _deviceIdStore.getOrCreate(),
     });
     return Session.fromRpcResult(result, name: name);
   }
