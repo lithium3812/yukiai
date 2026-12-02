@@ -1,0 +1,29 @@
+name: CI (analyze + test)
+
+# Fast feedback on every push: static analysis and unit tests on Linux.
+# Platform builds live elsewhere (Android APK in build-android.yml,
+# iOS via Codemagic -> TestFlight).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  analyze-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.1"
+          channel: stable
+          cache: true
+      - name: Get packages
+        run: flutter pub get
+      - name: Analyze
+        run: flutter analyze
+      - name: Test
+        run: flutter test
