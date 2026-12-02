@@ -1,0 +1,854 @@
+import 'dart:async';
+import 'dart:io' show Platform;
+
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:flutter_map/flutter_map.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'api.dart';
+import 'freshness.dart';
+import 'models.dart';
+import 'pistes.dart';
+import 'send_decision.dart';
+import 'session_store.dart';
+
+/// Madarao Kogen — the field-test resort and default map centre.
+const LatLng kMadaraoCenter = LatLng(36.8536, 138.2850);
+
+/// The live group map: member pins with freshness, piste overlay,
+/// meeting pin, canned messages and member management.
+class GroupMapPage extends StatefulWidget {
+  const GroupMapPage({
+    super.key,
+    required this.session,
+    required this.api,
+    required this.store,
+    required this.onSessionEnded,
+  });
+
+  final Session session;
+  final MeetupApi api;
+  final SessionStore store;
+  final VoidCallback onSessionEnded;
+
+  @override
+  State<GroupMapPage> createState() => _GroupMapPageState();
+}
+
+class _GroupMapPageState extends State<GroupMapPage>
+    with WidgetsBindingObserver {
+  final MapController _mapController = MapController();
+
+  GroupState? _state;
+  List<ResortLine> _lines = const [];
+  bool _loading = true;
+
+  Timer? _refreshTimer;
+  StreamSubscription<Position>? _positionSub;
+  PositionFix? _lastSent;
+  PositionFix? _pendingFix;
+  double? _pendingAccuracy;
+  bool _sending = false;
+  bool _upgradeChecked = false;
+  bool _sessionEnded = false;
+
+  Set<int> _seenMessageIds = {};
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    loadMadaraoLines().then((lines) {
+      if (mounted) setState(() => _lines = lines);
+    });
+    _refresh();
+    _startLocation();
+    _refreshTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      _refresh();
+      _trySend(); // retry a fix that failed to send (e.g. was offline)
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _refreshTimer?.cancel();
+    _positionSub?.cancel();
+    _mapController.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refresh();
+  }
+
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  // ------------------------------------------------------------------
+  // State polling
+  // ------------------------------------------------------------------
+
+  Future<void> _refresh() async {
+    try {
+      final state = await widget.api.getState(widget.session.memberToken);
+      if (!mounted || _sessionEnded) return;
+      _detectChanges(state);
+      setState(() {
+        _state = state;
+        _loading = false;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      if (e.code == 'invalid_member' || e.code == 'group_expired') {
+        await _handleSessionInvalid(e);
+      }
+    }
+  }
+
+  /// SnackBar notices for a newly set meeting pin and for messages
+  /// from other members. The first load only seeds the "seen" set.
+  void _detectChanges(GroupState next) {
+    final prev = _state;
+    if (prev == null) {
+      _seenMessageIds = {for (final m in next.messages) m.id};
+      return;
+    }
+    final prevPin = prev.meetingPin;
+    final nextPin = next.meetingPin;
+    if (nextPin != null &&
+        (prevPin == null || prevPin.updatedAt != nextPin.updatedAt) &&
+        nextPin.setBy != widget.session.memberId) {
+      _snack('集合ピンが設定されました');
+    } else if (nextPin == null && prevPin != null) {
+      _snack('集合ピンが解除されました');
+    }
+    for (final m in next.messages) {
+      if (_seenMessageIds.add(m.id) &&
+          m.memberId != widget.session.memberId) {
+        _snack('${m.name}：${m.text}');
+      }
+    }
+  }
+
+  Future<void> _handleSessionInvalid(ApiException e) async {
+    if (_sessionEnded) return;
+    _sessionEnded = true;
+    await widget.store.clearSession();
+    _snack(e.friendlyMessage);
+    widget.onSessionEnded();
+  }
+
+  // ------------------------------------------------------------------
+  // Location sending
+  // ------------------------------------------------------------------
+
+  Future<void> _startLocation() async {
+    var permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.denied) {
+      permission = await Geolocator.requestPermission();
+    }
+    if (permission == LocationPermission.denied ||
+        permission == LocationPermission.deniedForever) {
+      _snack('位置情報の許可がないため、自分の位置を共有できません');
+      return;
+    }
+    final LocationSettings settings;
+    if (Platform.isAndroid) {
+      settings = AndroidSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 10,
+        foregroundNotificationConfig: const ForegroundNotificationConfig(
+          notificationTitle: 'Ski Meetup',
+          notificationText: 'グループに現在地を共有しています',
+          enableWakeLock: true,
+        ),
+      );
+    } else if (Platform.isIOS) {
+      settings = AppleSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 10,
+        activityType: ActivityType.fitness,
+        pauseLocationUpdatesAutomatically: false,
+        showBackgroundLocationIndicator: true,
+      );
+    } else {
+      settings = const LocationSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 10,
+      );
+    }
+    _positionSub = Geolocator.getPositionStream(locationSettings: settings)
+        .listen(
+          _onFix,
+          onError: (_) {
+            // Transient GPS errors are ignored; the stream retries.
+          },
+        );
+  }
+
+  void _onFix(Position position) {
+    final fix = PositionFix(
+      latitude: position.latitude,
+      longitude: position.longitude,
+      at: DateTime.now(),
+    );
+    _pendingFix = fix;
+    _pendingAccuracy = position.accuracy;
+    _trySend();
+  }
+
+  Future<void> _trySend() async {
+    final fix = _pendingFix;
+    if (fix == null || _sending || _sessionEnded) return;
+    if (!shouldSendPosition(
+      current: fix,
+      lastSent: _lastSent,
+      now: DateTime.now(),
+    )) {
+      return;
+    }
+    _sending = true;
+    try {
+      await widget.api.updatePosition(
+        widget.session.memberToken,
+        lat: fix.latitude,
+        lng: fix.longitude,
+        accuracy: _pendingAccuracy ?? 0,
+      );
+      _lastSent = fix;
+      if (identical(_pendingFix, fix)) _pendingFix = null;
+      _maybeAskAlwaysUpgrade();
+    } on ApiException catch (e) {
+      if (e.code == 'invalid_member' || e.code == 'group_expired') {
+        await _handleSessionInvalid(e);
+      }
+      // Any other failure (offline etc.): keep _pendingFix and retry
+      // on the next fix or refresh tick.
+    } finally {
+      _sending = false;
+    }
+  }
+
+  /// Once per install, after the first successful position send, ask
+  /// (with a rationale) to upgrade location permission to "always".
+  /// If declined, the app keeps working with "while in use".
+  Future<void> _maybeAskAlwaysUpgrade() async {
+    if (_upgradeChecked) return;
+    _upgradeChecked = true;
+    if (await widget.store.alwaysPromptShown()) return;
+    final permission = await Geolocator.checkPermission();
+    if (permission != LocationPermission.whileInUse) {
+      await widget.store.markAlwaysPromptShown();
+      return;
+    }
+    // Mark before showing so the dialog can never appear twice.
+    await widget.store.markAlwaysPromptShown();
+    if (!mounted) return;
+    final upgrade = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('位置情報を「常に許可」にしませんか'),
+        content: const Text(
+          'アプリを閉じている間も友達に現在地を共有し続けるには、'
+          '位置情報の「常に許可」が必要です。\n'
+          '許可しない場合も、アプリを開いている間は共有できます。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('今はしない'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('許可する'),
+          ),
+        ],
+      ),
+    );
+    if (upgrade == true) {
+      await Geolocator.requestPermission();
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Meeting pin
+  // ------------------------------------------------------------------
+
+  Future<void> _onLongPress(TapPosition tapPosition, LatLng point) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('集合ピンを立てますか'),
+        content: const Text('この場所がグループ全員の集合場所になります。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('立てる'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await widget.api.setMeetingPin(
+        widget.session.memberToken,
+        lat: point.latitude,
+        lng: point.longitude,
+      );
+      await _refresh();
+    } on ApiException catch (e) {
+      _snack(e.friendlyMessage);
+    }
+  }
+
+  Future<void> _onMeetingPinTap() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('集合ピン'),
+        content: const Text('集合ピンを解除しますか？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('閉じる'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('解除する'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await widget.api.clearMeetingPin(widget.session.memberToken);
+      await _refresh();
+    } on ApiException catch (e) {
+      _snack(e.friendlyMessage);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Panels
+  // ------------------------------------------------------------------
+
+  String _hhmm(DateTime t) {
+    final local = t.toLocal();
+    final hh = local.hour.toString().padLeft(2, '0');
+    final mm = local.minute.toString().padLeft(2, '0');
+    return '$hh:$mm';
+  }
+
+  Future<void> _showMessagesPanel() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            final messages = _state?.messages ?? const <GroupMessage>[];
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '定型文',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 8),
+                    if (messages.isEmpty)
+                      const Text('まだメッセージはありません')
+                    else
+                      Flexible(
+                        child: ListView.builder(
+                          shrinkWrap: true,
+                          itemCount: messages.length,
+                          itemBuilder: (context, i) {
+                            final m = messages[i];
+                            return ListTile(
+                              dense: true,
+                              title: Text('${m.name}：${m.text}'),
+                              trailing: Text(_hhmm(m.createdAt)),
+                            );
+                          },
+                        ),
+                      ),
+                    const Divider(),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final entry in kCannedMessages.entries)
+                          if (entry.key == 6)
+                            FilledButton.icon(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: Colors.red,
+                              ),
+                              onPressed: () async {
+                                await _sendCanned(entry.key);
+                                setSheetState(() {});
+                              },
+                              icon: const Icon(Icons.campaign),
+                              label: Text(entry.value),
+                            )
+                          else
+                            OutlinedButton(
+                              onPressed: () async {
+                                await _sendCanned(entry.key);
+                                setSheetState(() {});
+                              },
+                              child: Text(entry.value),
+                            ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _sendCanned(int code) async {
+    try {
+      await widget.api.sendMessage(widget.session.memberToken, code);
+      await _refresh();
+    } on ApiException catch (e) {
+      _snack(e.friendlyMessage);
+    }
+  }
+
+  Future<void> _showMembersPanel() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            final state = _state;
+            final now = DateTime.now();
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'メンバー',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    if (state != null) ...[
+                      const SizedBox(height: 4),
+                      Text('グループ終了：${_hhmm(state.expiresAt)}'),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: SelectableText(
+                              '招待コード：${state.groupToken}',
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.copy),
+                            tooltip: '招待コードをコピー',
+                            onPressed: () async {
+                              await Clipboard.setData(
+                                ClipboardData(
+                                  text:
+                                      'Ski Meetupのグループ招待コード：${state.groupToken}',
+                                ),
+                              );
+                              if (sheetContext.mounted) {
+                                ScaffoldMessenger.of(sheetContext).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('招待コードをコピーしました'),
+                                  ),
+                                );
+                              }
+                            },
+                          ),
+                        ],
+                      ),
+                      const Divider(),
+                      Flexible(
+                        child: ListView.builder(
+                          shrinkWrap: true,
+                          itemCount: state.members.length,
+                          itemBuilder: (context, i) {
+                            final m = state.members[i];
+                            final isMe = m.memberId == state.myMemberId;
+                            final freshness = m.hasPosition
+                                ? (freshnessTier(m.updatedAt!, now) ==
+                                          FreshnessTier.stale
+                                      ? staleLabel(m.updatedAt!, now)
+                                      : freshnessLabel(m.updatedAt!, now))
+                                : '位置未取得';
+                            return ListTile(
+                              title: Text(
+                                '${m.name}${isMe ? '（自分）' : ''}'
+                                '${m.isHost ? '・ホスト' : ''}',
+                              ),
+                              subtitle: Text(freshness),
+                              trailing:
+                                  (state.iAmHost && !isMe)
+                                      ? IconButton(
+                                          icon: const Icon(
+                                            Icons.person_remove,
+                                          ),
+                                          tooltip: 'メンバーを外す',
+                                          onPressed: () async {
+                                            await _removeMember(m);
+                                            setSheetState(() {});
+                                          },
+                                        )
+                                      : null,
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                    const Divider(),
+                    Row(
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: _leaveGroup,
+                          icon: const Icon(Icons.exit_to_app),
+                          label: const Text('グループを抜ける'),
+                        ),
+                        const SizedBox(width: 12),
+                        if (state?.iAmHost ?? false)
+                          TextButton.icon(
+                            style: TextButton.styleFrom(
+                              foregroundColor: Colors.red,
+                            ),
+                            onPressed: _endGroup,
+                            icon: const Icon(Icons.delete_forever),
+                            label: const Text('グループを終了'),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _removeMember(MemberState member) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('メンバーを外しますか'),
+        content: Text('${member.name} をグループから外します。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('外す'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await widget.api.removeMember(
+        widget.session.memberToken,
+        member.memberId,
+      );
+      await _refresh();
+    } on ApiException catch (e) {
+      _snack(e.friendlyMessage);
+    }
+  }
+
+  Future<void> _leaveGroup() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('グループを抜けますか'),
+        content: const Text('再度参加するには招待コードが必要です。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('抜ける'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await widget.api.leaveGroup(widget.session.memberToken);
+    } on ApiException {
+      // Leaving locally regardless of the server result.
+    }
+    if (_sessionEnded) return;
+    _sessionEnded = true;
+    await widget.store.clearSession();
+    if (mounted) Navigator.of(context).pop();
+    widget.onSessionEnded();
+  }
+
+  Future<void> _endGroup() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('グループを終了しますか'),
+        content: const Text('全員のグループが終了します。この操作は取り消せません。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('終了する'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await widget.api.endGroup(widget.session.memberToken);
+    } on ApiException catch (e) {
+      _snack(e.friendlyMessage);
+      return;
+    }
+    if (_sessionEnded) return;
+    _sessionEnded = true;
+    await widget.store.clearSession();
+    if (mounted) Navigator.of(context).pop();
+    widget.onSessionEnded();
+  }
+
+  // ------------------------------------------------------------------
+  // Build
+  // ------------------------------------------------------------------
+
+  void _recenterOnMe() {
+    final myPosition = _state?.me?.position ?? _pendingFix?.latLng;
+    if (myPosition == null) {
+      _snack('まだ自分の位置が取得できていません');
+      return;
+    }
+    _mapController.move(myPosition, 15);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final state = _state;
+    final pin = state?.meetingPin;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('合流マップ'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: '更新',
+            onPressed: _refresh,
+          ),
+        ],
+      ),
+      body: Stack(
+        children: [
+          FlutterMap(
+            mapController: _mapController,
+            options: MapOptions(
+              initialCenter: kMadaraoCenter,
+              initialZoom: 14,
+              onLongPress: _onLongPress,
+            ),
+            children: [
+              TileLayer(
+                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                userAgentPackageName: 'app.maeken.ski_meetup',
+              ),
+              if (_lines.isNotEmpty)
+                PolylineLayer(
+                  polylines: [
+                    for (final line in _lines)
+                      Polyline(
+                        points: line.points,
+                        color: line.color,
+                        strokeWidth: line.strokeWidth,
+                      ),
+                  ],
+                ),
+              if (state != null)
+                MarkerLayer(
+                  markers: [
+                    for (final member in state.members)
+                      if (member.hasPosition)
+                        Marker(
+                          point: member.position!,
+                          width: 120,
+                          height: 64,
+                          alignment: Alignment.topCenter,
+                          child: _MemberPin(
+                            member: member,
+                            isMe: member.memberId == state.myMemberId,
+                            now: now,
+                          ),
+                        ),
+                  ],
+                ),
+              if (pin != null)
+                MarkerLayer(
+                  markers: [
+                    Marker(
+                      point: pin.position,
+                      width: 72,
+                      height: 72,
+                      alignment: Alignment.topCenter,
+                      child: GestureDetector(
+                        onTap: _onMeetingPinTap,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.red.withValues(alpha: 0.9),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: const Text(
+                                '集合',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                            const Icon(
+                              Icons.flag,
+                              color: Colors.red,
+                              size: 36,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+          if (_loading)
+            const Positioned(
+              top: 12,
+              right: 12,
+              child: CircularProgressIndicator(),
+            ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: _recenterOnMe,
+        tooltip: '自分の位置へ',
+        child: const Icon(Icons.my_location),
+      ),
+      bottomNavigationBar: BottomAppBar(
+        child: Row(
+          children: [
+            Expanded(
+              child: TextButton.icon(
+                onPressed: _showMessagesPanel,
+                icon: const Icon(Icons.chat_bubble_outline),
+                label: const Text('定型文'),
+              ),
+            ),
+            Expanded(
+              child: TextButton.icon(
+                onPressed: _showMembersPanel,
+                icon: const Icon(Icons.people_outline),
+                label: const Text('メンバー'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MemberPin extends StatelessWidget {
+  const _MemberPin({required this.member, required this.isMe, required this.now});
+
+  final MemberState member;
+  final bool isMe;
+  final DateTime now;
+
+  @override
+  Widget build(BuildContext context) {
+    final updatedAt = member.updatedAt!;
+    final tier = freshnessTier(updatedAt, now);
+    final Color color;
+    if (isMe) {
+      color = tier == FreshnessTier.stale
+          ? Colors.grey
+          : Colors.orange.shade800;
+    } else {
+      color = switch (tier) {
+        FreshnessTier.fresh => Colors.blue,
+        FreshnessTier.fading => Colors.blue.withValues(alpha: 0.45),
+        FreshnessTier.stale => Colors.grey,
+      };
+    }
+    final label = tier == FreshnessTier.stale
+        ? staleLabel(updatedAt, now)
+        : freshnessLabel(updatedAt, now);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.9),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(
+            '${member.name}・$label',
+            style: const TextStyle(fontSize: 11),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        Icon(Icons.location_pin, color: color, size: 32),
+      ],
+    );
+  }
+}

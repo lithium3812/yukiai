@@ -32,6 +32,10 @@
 	<string>アプリを閉じている間も友達に現在地を共有し続けるために、常に位置情報を許可してください。</string>
 	<key>NSLocationAlwaysUsageDescription</key>
 	<string>アプリを閉じている間も友達に現在地を共有し続けるために、常に位置情報を許可してください。</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
