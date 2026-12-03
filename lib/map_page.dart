@@ -13,6 +13,7 @@ import 'models.dart';
 import 'pistes.dart';
 import 'send_decision.dart';
 import 'session_store.dart';
+import 'terrain_tiles.dart';
 
 /// Madarao Kogen — the field-test resort and default map centre.
 const LatLng kMadaraoCenter = LatLng(36.8536, 138.2850);
@@ -44,6 +45,10 @@ class _GroupMapPageState extends State<GroupMapPage>
   GroupState? _state;
   List<ResortLine> _lines = const [];
   bool _loading = true;
+
+  /// Pseudo-3D terrain (GSI hillshade) overlay. Off by default: the
+  /// plain 2D map is the default view (decided delivery model).
+  bool _pseudo3d = false;
 
   Timer? _refreshTimer;
   StreamSubscription<Position>? _positionSub;
@@ -697,6 +702,18 @@ class _GroupMapPageState extends State<GroupMapPage>
                 urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                 userAgentPackageName: 'app.maeken.ski_meetup',
               ),
+              if (_pseudo3d)
+                TileLayer(
+                  // Bundled GSI hillshade tiles (offline). The source
+                  // tiles are opaque, so blend them over the base map;
+                  // outside the bundled pack the provider serves
+                  // transparent tiles and the plain 2D map shows.
+                  tileProvider: BundledHillshadeTileProvider(),
+                  minNativeZoom: kHillshadeMinZoom,
+                  maxNativeZoom: kHillshadeMaxZoom,
+                  tileBuilder: (context, tileWidget, tile) =>
+                      Opacity(opacity: 0.45, child: tileWidget),
+                ),
               if (_lines.isNotEmpty)
                 PolylineLayer(
                   polylines: [
@@ -768,6 +785,42 @@ class _GroupMapPageState extends State<GroupMapPage>
                   ],
                 ),
             ],
+          ),
+          Positioned(
+            top: 12,
+            left: 12,
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.terrain, size: 20),
+                    const SizedBox(width: 6),
+                    const Text('疑似3D'),
+                    Switch(
+                      value: _pseudo3d,
+                      onChanged: (value) =>
+                          setState(() => _pseudo3d = value),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const Positioned(
+            left: 8,
+            bottom: 8,
+            child: ColoredBox(
+              color: Color(0xB3FFFFFF),
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                child: Text(
+                  '© OpenStreetMap contributors / 出典：地理院タイル（国土地理院）',
+                  style: TextStyle(fontSize: 10, color: Color(0xFF444444)),
+                ),
+              ),
+            ),
           ),
           if (_loading)
             const Positioned(
