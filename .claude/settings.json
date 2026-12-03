@@ -1,0 +1,1 @@
+{"hooks":{"Stop":[{"hooks":[{"command":"flutter analyze && flutter test","type":"command"}]}]},"permissions":{"deny":["Read(./.env)","Read(./.env.*)","Read(./secrets/**)","Read(**/*.pem)","Read(**/*service_role*)"]}}
