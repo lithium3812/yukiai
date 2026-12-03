@@ -29,15 +29,14 @@ Single test file: `flutter test test/<name>_test.dart`. CI (GitHub Actions) runs
 ## Hard constraints (not visible from the code)
 
 - **No personal data.** No names, emails, accounts, or advertising IDs. The only identifier is a random UUID generated on-device (`lib/device_id.dart`); it resets on reinstall.
-- **Supabase access is RPC-only.** RLS denies all direct table access for anon/authenticated roles. All reads/writes go through the security-definer RPCs in the schema. Never add direct table queries from the app.
-- **Raw position history is deleted after 30 days** (pg_cron job in the database, migration 003). B2B data sharing is population-wide statistics only — never raw trajectories or per-group records.
 - **Groups end automatically the next morning (05:00 JST).** Expiry is computed server-side in `create_group`.
-- **Keys:** the publishable key in `lib/config.dart` is public by design. Never commit a service_role key, a Supabase personal access token, or any other secret to this repo.
+- **Secrets stay out of this repo.** If a task seems to need a service_role key, a personal access token, or any other secret committed, stop and ask the user instead of working around it. (The publishable key in `lib/config.dart` is public by design and is the exception.)
+- Supabase-specific constraints (RPC-only access, 30-day position-history deletion, statistics-only B2B sharing) live in `.claude/rules/supabase.md`, which loads automatically when you work on `supabase/**`, `lib/api.dart`, or `lib/config.dart`.
 
 ## Things that look wrong but are not
 
 - Files import `package:material_ui/material_ui.dart` instead of `package:flutter/material.dart`. That is this project's template convention; keep it consistent.
-- `assets/madarao_pistes.geojson` and the bundled hillshade tiles under `assets/terrain/` are generated data. Regenerate tiles with `tool/fetch_terrain_tiles.py`; do not hand-edit them.
+- `assets/madarao_pistes.geojson` and the bundled hillshade tiles under `assets/terrain/` are generated data. If they need to change, edit the generator (`tool/fetch_terrain_tiles.py`) and regenerate — do not hand-edit the generated outputs.
 - The pseudo-3D hillshade layer is opt-in and OFF by default (2D is the default view). That is a product decision, not a bug.
 
 ## Distribution
