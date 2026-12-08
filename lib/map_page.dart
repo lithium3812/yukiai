@@ -172,7 +172,7 @@ class _GroupMapPageState extends State<GroupMapPage>
         accuracy: LocationAccuracy.high,
         distanceFilter: 10,
         foregroundNotificationConfig: const ForegroundNotificationConfig(
-          notificationTitle: 'Ski Meetup',
+          notificationTitle: 'Yukiai',
           notificationText: 'グループに現在地を共有しています',
           enableWakeLock: true,
         ),
@@ -483,7 +483,7 @@ class _GroupMapPageState extends State<GroupMapPage>
                               await Clipboard.setData(
                                 ClipboardData(
                                   text:
-                                      'Ski Meetupのグループ招待コード：${state.groupToken}',
+                                      'Yukiaiのグループ招待コード：${state.groupToken}',
                                 ),
                               );
                               if (sheetContext.mounted) {
@@ -700,7 +700,7 @@ class _GroupMapPageState extends State<GroupMapPage>
             children: [
               TileLayer(
                 urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                userAgentPackageName: 'app.maeken.ski_meetup',
+                userAgentPackageName: 'ski.yukiai.app',
               ),
               if (_pseudo3d)
                 TileLayer(

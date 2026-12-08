@@ -1,4 +1,4 @@
-package app.maeken.ski_meetup
+package ski.yukiai.app
 
 import io.flutter.embedding.android.FlutterActivity
 

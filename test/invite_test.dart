@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:ski_meetup/invite.dart';
+import 'package:yukiai/invite.dart';
 
 void main() {
   group('extractInviteToken', () {
@@ -10,7 +10,7 @@ void main() {
 
     test('extracts the token from an invite sentence', () {
       expect(
-        extractInviteToken('Ski Meetupのグループ招待コード：Ab3dEf6hJk12 です'),
+        extractInviteToken('Yukiaiのグループ招待コード：Ab3dEf6hJk12 です'),
         'Ab3dEf6hJk12',
       );
     });

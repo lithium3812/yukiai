@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:ski_meetup/terrain_tiles.dart';
+import 'package:yukiai/terrain_tiles.dart';
 
 void main() {
   group('tile coordinate math', () {

@@ -1,4 +1,4 @@
--- Ski Meetup migration 003: ADR-006 30-day retention for position_history.
+-- Yukiai migration 003: ADR-006 30-day retention for position_history.
 -- Idempotent: safe to run more than once.
 --
 -- position_history accumulates one archived row per position update

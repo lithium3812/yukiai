@@ -1,4 +1,4 @@
-# Ski Meetup
+# Yukiai (formerly Ski Meetup)
 
 Friends separated at a ski resort see each other's live location on a resort map and meet up without calls or messages. Flutter (iOS + Android), backend is Supabase. Invite-link day groups, no accounts.
 
@@ -42,5 +42,5 @@ Single test file: `flutter test test/<name>_test.dart`. CI (GitHub Actions) runs
 ## Distribution
 
 - Android debug APK: GitHub Actions workflow `build-android.yml`.
-- iOS: Codemagic workflow `ios-testflight` in `codemagic.yaml`. Its App Store Connect integration must be named exactly `SkiMeetup`.
+- iOS: Codemagic workflow `ios-testflight` in `codemagic.yaml`. Its App Store Connect integration must be named exactly `Yukiai`.
 - Database schema and migrations live in `supabase/` in this repo (`schema.sql` is canonical; migrations are numbered and applied in order).

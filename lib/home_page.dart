@@ -84,7 +84,7 @@ class _HomePageState extends State<HomePage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Ski Meetup')),
+      appBar: AppBar(title: const Text('Yukiai')),
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [

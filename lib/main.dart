@@ -14,11 +14,11 @@ Future<void> main() async {
     url: kSupabaseUrl,
     publishableKey: kSupabasePublishableKey,
   );
-  runApp(const SkiMeetupApp());
+  runApp(const YukiaiApp());
 }
 
-class SkiMeetupApp extends StatelessWidget {
-  const SkiMeetupApp({super.key, this.api, this.store});
+class YukiaiApp extends StatelessWidget {
+  const YukiaiApp({super.key, this.api, this.store});
 
   /// Injectable for tests; production uses the Supabase-backed defaults.
   final MeetupApi? api;
@@ -27,7 +27,7 @@ class SkiMeetupApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Ski Meetup',
+      title: 'Yukiai',
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue),
         useMaterial3: true,

@@ -1,5 +1,5 @@
--- Ski Meetup MVP schema for Supabase
--- Run once in the Supabase SQL Editor (project: ski-meetup).
+-- Yukiai MVP schema for Supabase
+-- Run once in the Supabase SQL Editor (project: snow-along).
 -- Design: tables are locked down (RLS on, no direct API access).
 -- The app talks to the database ONLY through the RPC functions below,
 -- which check the group invite token / per-member token on every call.

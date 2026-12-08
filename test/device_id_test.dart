@@ -3,7 +3,7 @@ import 'dart:math';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:ski_meetup/device_id.dart';
+import 'package:yukiai/device_id.dart';
 
 void main() {
   group('generateUuidV4', () {

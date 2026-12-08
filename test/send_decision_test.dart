@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:ski_meetup/send_decision.dart';
+import 'package:yukiai/send_decision.dart';
 
 void main() {
   final t0 = DateTime(2026, 12, 15, 10, 0);

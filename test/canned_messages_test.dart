@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:ski_meetup/models.dart';
+import 'package:yukiai/models.dart';
 
 void main() {
   group('cannedMessageText', () {

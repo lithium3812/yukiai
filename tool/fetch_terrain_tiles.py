@@ -46,7 +46,7 @@ def tile_y(lat: float, z: int) -> int:
 def fetch_one(args):
     z, x, y = args
     url = URL.format(z=z, x=x, y=y)
-    req = urllib.request.Request(url, headers={"User-Agent": "ski-meetup-terrain-fetch"})
+    req = urllib.request.Request(url, headers={"User-Agent": "yukiai-terrain-fetch"})
     with urllib.request.urlopen(req, timeout=30) as resp:
         data = resp.read()
     img = Image.open(io.BytesIO(data)).convert("L")

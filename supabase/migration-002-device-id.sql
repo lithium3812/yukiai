@@ -1,4 +1,4 @@
--- Ski Meetup migration 002: ADR-005 device-based anonymous ID.
+-- Yukiai migration 002: ADR-005 device-based anonymous ID.
 -- Idempotent: safe to run more than once.
 --
 -- Adds a nullable device_id column to members and teaches create_group /

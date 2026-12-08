@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:ski_meetup/freshness.dart';
+import 'package:yukiai/freshness.dart';
 
 void main() {
   final now = DateTime(2026, 12, 15, 10, 30);
