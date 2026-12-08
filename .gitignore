@@ -1,3 +1,7 @@
+# Xcode per-user state (not project.pbxproj, which is tracked on purpose)
+**/xcuserdata/
+*.xcuserstate
+
 # Miscellaneous
 *.class
 *.log
