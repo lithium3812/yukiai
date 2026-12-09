@@ -18,6 +18,22 @@ import 'terrain_tiles.dart';
 /// Madarao Kogen — the field-test resort and default map centre.
 const LatLng kMadaraoCenter = LatLng(36.8536, 138.2850);
 
+/// ADR-009: the map centre is kept inside this box, so the resort can
+/// never be scrolled off screen. It covers both ski areas (Madarao and
+/// the Tangram side; OSM pistes/lifts span 36.841–36.857 N,
+/// 138.255–138.290 E), the Madarao lodging village (up to ~36.858 N,
+/// 138.297 E), Hotel Tangram and the resort car parks (incl. the two
+/// north of the village at ~36.869 N), plus ~500 m of margin.
+final LatLngBounds kMadaraoCameraBounds = LatLngBounds(
+  const LatLng(36.835, 138.248), // south-west
+  const LatLng(36.872, 138.305), // north-east
+);
+
+/// ADR-009: lowest zoom. At 13 a phone shows ~6 × 10 km, so the whole
+/// Madarao + Tangram area (~4 × 5 km) fits on screen; it is also the
+/// lowest zoom of the bundled hillshade pack ([kHillshadeMinZoom]).
+const double kMapMinZoom = 13;
+
 /// The live group map: member pins with freshness, piste overlay,
 /// meeting pin, canned messages and member management.
 class GroupMapPage extends StatefulWidget {
@@ -43,12 +59,12 @@ class _GroupMapPageState extends State<GroupMapPage>
   final MapController _mapController = MapController();
 
   GroupState? _state;
-  List<ResortLine> _lines = const [];
+  ResortOverlay _overlay = ResortOverlay.empty;
   bool _loading = true;
 
-  /// Pseudo-3D terrain (GSI hillshade) overlay. Off by default: the
-  /// plain 2D map is the default view (decided delivery model).
-  bool _pseudo3d = false;
+  /// Pseudo-3D terrain (GSI hillshade) overlay. On by default for the
+  /// bundled Madarao pack (ADR-010); the switch still turns it off.
+  bool _pseudo3d = true;
 
   Timer? _refreshTimer;
   StreamSubscription<Position>? _positionSub;
@@ -75,8 +91,8 @@ class _GroupMapPageState extends State<GroupMapPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    loadMadaraoLines().then((lines) {
-      if (mounted) setState(() => _lines = lines);
+    loadMadaraoOverlay().then((overlay) {
+      if (mounted) setState(() => _overlay = overlay);
     });
     _refresh();
     _startLocation();
@@ -761,6 +777,10 @@ class _GroupMapPageState extends State<GroupMapPage>
             options: MapOptions(
               initialCenter: kMadaraoCenter,
               initialZoom: 14,
+              minZoom: kMapMinZoom,
+              cameraConstraint: CameraConstraint.containCenter(
+                bounds: kMadaraoCameraBounds,
+              ),
               onLongPress: _onLongPress,
             ),
             children: [
@@ -780,14 +800,31 @@ class _GroupMapPageState extends State<GroupMapPage>
                   tileBuilder: (context, tileWidget, tile) =>
                       Opacity(opacity: 0.45, child: tileWidget),
                 ),
-              if (_lines.isNotEmpty)
+              if (_overlay.areas.isNotEmpty)
+                // No hit handling, so long-press for the meeting pin
+                // works everywhere, including on piste areas.
+                PolygonLayer(
+                  polygons: [
+                    for (final area in _overlay.areas)
+                      for (var i = 0; i < area.outers.length; i++)
+                        Polygon(
+                          points: area.outers[i],
+                          holePointsList: area.holes[i].isEmpty
+                              ? null
+                              : area.holes[i],
+                          color: area.fillColor,
+                          borderStrokeWidth: 0,
+                        ),
+                  ],
+                ),
+              if (_overlay.lifts.isNotEmpty)
                 PolylineLayer(
                   polylines: [
-                    for (final line in _lines)
+                    for (final lift in _overlay.lifts)
                       Polyline(
-                        points: line.points,
-                        color: line.color,
-                        strokeWidth: line.strokeWidth,
+                        points: lift.points,
+                        color: LiftLine.color,
+                        strokeWidth: LiftLine.strokeWidth,
                       ),
                   ],
                 ),

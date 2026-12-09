@@ -14,6 +14,7 @@ Read the relevant ADR before changing anything it covers. Key decisions in one l
 - ADR-001/002: cross-platform from the start, Flutter.
 - ADR-003: Supabase backend. ADR-004: Codemagic + TestFlight for iOS distribution.
 - ADR-005: no personal data, ever (see constraints below). ADR-006: position-history retention (see constraints).
+- ADR-009: map camera constrained to the resort area, min zoom ~13. ADR-010: pseudo-3D (hillshade) ON by default for the bundled Madarao pack.
 
 ## Verify your work
 
@@ -36,8 +37,10 @@ Single test file: `flutter test test/<name>_test.dart`. CI (GitHub Actions) runs
 ## Things that look wrong but are not
 
 - Files import `package:material_ui/material_ui.dart` instead of `package:flutter/material.dart`. That is this project's template convention; keep it consistent.
-- `assets/madarao_pistes.geojson` and the bundled hillshade tiles under `assets/terrain/` are generated data. If they need to change, edit the generator (`tool/fetch_terrain_tiles.py`) and regenerate — do not hand-edit the generated outputs.
-- The pseudo-3D hillshade layer is opt-in and OFF by default (2D is the default view). That is a product decision, not a bug.
+- `assets/madarao_pistes.geojson` and the bundled hillshade tiles under `assets/terrain/` are generated data. If they need to change, edit the generator and regenerate — do not hand-edit the generated outputs. Pistes/lifts: `tool/fetch_pistes.py` (needs shapely + pyproj on the developer machine). Hillshade: `tool/fetch_terrain_tiles.py`.
+- Piste areas are only partly real OSM polygons. Most groomed runs exist in OSM only as centerlines, so the generator buffers them into ribbons of a fixed width per difficulty and merges each difficulty into one shape. Ribbon widths are estimates, not surveyed run widths.
+- The pseudo-3D hillshade layer is ON by default for the bundled Madarao pack, and the toggle turns it off (ADR-010). That is a product decision, not a bug.
+- The map camera's centre is held inside the resort area, and the minimum zoom is 13 (ADR-009: `kMadaraoCameraBounds` and `kMapMinZoom` in `lib/map_page.dart`). Users cannot scroll away from the resort by design.
 
 ## Distribution
 
