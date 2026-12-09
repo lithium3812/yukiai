@@ -1,11 +1,18 @@
 # Codemagic CI: build the iOS app on a cloud Mac and publish to TestFlight.
-# No local Mac required. Code signing is automatic via the App Store Connect
-# integration named "Yukiai" (created in Codemagic UI > Teams > Integrations).
+# No local Mac required. The App Store Connect integration named "Yukiai"
+# (Codemagic UI > Teams > Integrations) provides API credentials only; the
+# "Set up code signing" step uses them to fetch (or create, if missing) the
+# distribution certificate and App Store provisioning profile, installs them
+# into a temporary keychain, and applies them to the Xcode project.
 #
 # Prerequisites (one-time, by the account owner):
 #   1. Apple Developer Program membership (personal account)
 #   2. App record in App Store Connect with bundle ID ski.yukiai.app
 #   3. App Store Connect API key registered in Codemagic as integration "Yukiai"
+#   4. Secure environment variable CERTIFICATE_PRIVATE_KEY (RSA private key,
+#      PEM) defined in the Codemagic UI. fetch-signing-files uses it to create
+#      or match the distribution certificate so it is reused across builds.
+#      Never commit this key to the repo.
 workflows:
   ios-testflight:
     name: iOS TestFlight
@@ -14,6 +21,8 @@ workflows:
     integrations:
       app_store_connect: Yukiai
     environment:
+      groups:
+        - signing
       ios_signing:
         distribution_type: app_store
         bundle_identifier: ski.yukiai.app
@@ -23,8 +32,11 @@ workflows:
       xcode: latest
       cocoapods: default
     scripts:
-      - name: Apply code signing profiles to the Xcode project
+      - name: Set up code signing
         script: |
+          keychain initialize
+          app-store-connect fetch-signing-files "$BUNDLE_ID" --type IOS_APP_STORE --create
+          keychain add-certificates
           xcode-project use-profiles
       - name: Get Flutter packages
         script: |
@@ -37,7 +49,7 @@ workflows:
           flutter test
       - name: Build IPA and bump build number from TestFlight
         script: |
-          LATEST=$(app-store-connect get-latest-testflight-build-number "$BUNDLE_ID")
+          LATEST=$(app-store-connect get-latest-testflight-build-number "$BUNDLE_ID" 2>/dev/null || echo 0)
           BUILD_NUM=$((${LATEST:-0} + 1))
           echo "Using build number: $BUILD_NUM"
           flutter build ipa --release \
