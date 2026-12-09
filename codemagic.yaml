@@ -23,9 +23,6 @@ workflows:
     environment:
       groups:
         - signing
-      ios_signing:
-        distribution_type: app_store
-        bundle_identifier: ski.yukiai.app
       vars:
         BUNDLE_ID: "ski.yukiai.app"
       flutter: 3.50.1
