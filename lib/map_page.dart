@@ -62,9 +62,11 @@ class _GroupMapPageState extends State<GroupMapPage>
   ResortOverlay _overlay = ResortOverlay.empty;
   bool _loading = true;
 
-  /// Pseudo-3D terrain (GSI hillshade) overlay. On by default for the
-  /// bundled Madarao pack (ADR-010); the switch still turns it off.
-  bool _pseudo3d = true;
+  /// Pseudo-3D terrain (GSI hillshade) overlay. Off by default: on a
+  /// real device (2026-12-09) the relief competed with the piste, lift
+  /// and pin information, which reverses ADR-010's default-on. The
+  /// switch still turns it on.
+  bool _pseudo3d = false;
 
   Timer? _refreshTimer;
   StreamSubscription<Position>? _positionSub;
@@ -791,14 +793,15 @@ class _GroupMapPageState extends State<GroupMapPage>
               if (_pseudo3d)
                 TileLayer(
                   // Bundled GSI hillshade tiles (offline). The source
-                  // tiles are opaque, so blend them over the base map;
+                  // tiles are opaque, so blend them over the base map
+                  // at reduced strength so relief stays a hint;
                   // outside the bundled pack the provider serves
                   // transparent tiles and the plain 2D map shows.
                   tileProvider: BundledHillshadeTileProvider(),
                   minNativeZoom: kHillshadeMinZoom,
                   maxNativeZoom: kHillshadeMaxZoom,
                   tileBuilder: (context, tileWidget, tile) =>
-                      Opacity(opacity: 0.45, child: tileWidget),
+                      Opacity(opacity: kHillshadeOpacity, child: tileWidget),
                 ),
               if (_overlay.areas.isNotEmpty)
                 // No hit handling, so long-press for the meeting pin

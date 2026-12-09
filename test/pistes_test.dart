@@ -181,6 +181,25 @@ void main() {
       }
     });
 
+    test('difficulty fills stay translucent (shadow-like, ADR-007)', () {
+      const expected = {
+        'easy': 0.20,
+        'intermediate': 0.20,
+        'advanced': 0.18,
+        'expert': 0.22,
+        'freeride': 0.22,
+      };
+      expected.forEach((difficulty, alpha) {
+        final fill = PisteArea(
+          difficulty: difficulty,
+          outers: const [],
+          holes: const [],
+        ).fillColor;
+        expect(fill.a, closeTo(alpha, 0.005), reason: difficulty);
+        expect(fill.a, lessThan(0.3), reason: difficulty);
+      });
+    });
+
     test('areas are ordered easy to expert so harder runs draw on top', () {
       final overlay = parseResortOverlay(
         _fc([

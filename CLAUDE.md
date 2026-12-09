@@ -14,7 +14,7 @@ Read the relevant ADR before changing anything it covers. Key decisions in one l
 - ADR-001/002: cross-platform from the start, Flutter.
 - ADR-003: Supabase backend. ADR-004: Codemagic + TestFlight for iOS distribution.
 - ADR-005: no personal data, ever (see constraints below). ADR-006: position-history retention (see constraints).
-- ADR-009: map camera constrained to the resort area, min zoom ~13. ADR-010: pseudo-3D (hillshade) ON by default for the bundled Madarao pack.
+- ADR-009: map camera constrained to the resort area, min zoom ~13. ADR-010: pseudo-3D (hillshade) ON by default for the bundled Madarao pack — default reversed to OFF on 2026-12-09 after real-device feedback (hillshade at 40% opacity when on); see the follow-up ADR in Notion.
 
 ## Verify your work
 
@@ -39,7 +39,7 @@ Single test file: `flutter test test/<name>_test.dart`. CI (GitHub Actions) runs
 - Files import `package:material_ui/material_ui.dart` instead of `package:flutter/material.dart`. That is this project's template convention; keep it consistent.
 - `assets/madarao_pistes.geojson` and the bundled hillshade tiles under `assets/terrain/` are generated data. If they need to change, edit the generator and regenerate — do not hand-edit the generated outputs. Pistes/lifts: `tool/fetch_pistes.py` (needs shapely + pyproj on the developer machine). Hillshade: `tool/fetch_terrain_tiles.py`.
 - Piste areas are only partly real OSM polygons. Most groomed runs exist in OSM only as centerlines, so the generator buffers them into ribbons of a fixed width per difficulty and merges each difficulty into one shape. Ribbon widths are estimates, not surveyed run widths.
-- The pseudo-3D hillshade layer is ON by default for the bundled Madarao pack, and the toggle turns it off (ADR-010). That is a product decision, not a bug.
+- The pseudo-3D hillshade layer is OFF by default and the toggle turns it on, at reduced strength (`kHillshadeOpacity` = 0.40 in `lib/terrain_tiles.dart`). This reverses ADR-010's default-on after a real-device test on 2026-12-09, where the relief competed with piste/lift/pin information. That is a product decision, not a bug.
 - The map camera's centre is held inside the resort area, and the minimum zoom is 13 (ADR-009: `kMadaraoCameraBounds` and `kMapMinZoom` in `lib/map_page.dart`). Users cannot scroll away from the resort by design.
 
 ## Distribution
