@@ -149,7 +149,8 @@ class GroupMessage {
     required this.createdAt,
   });
 
-  final int id;
+  /// uuid string (messages.id is a uuid in the schema).
+  final String id;
   final String memberId;
   final String name;
   final int code;
@@ -159,7 +160,7 @@ class GroupMessage {
 
   factory GroupMessage.fromJson(Map<String, dynamic> json) {
     return GroupMessage(
-      id: (json['id'] as num).toInt(),
+      id: json['id'] as String,
       memberId: json['member_id'] as String,
       name: json['name'] as String,
       code: (json['code'] as num).toInt(),

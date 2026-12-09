@@ -53,13 +53,23 @@ class _GroupMapPageState extends State<GroupMapPage>
   Timer? _refreshTimer;
   StreamSubscription<Position>? _positionSub;
   PositionFix? _lastSent;
+
+  /// Latest fix not yet sent successfully (cleared after a send).
   PositionFix? _pendingFix;
   double? _pendingAccuracy;
+
+  /// Latest fix received, sent or not. Used to recentre on myself.
+  PositionFix? _lastFix;
   bool _sending = false;
+  bool _heartbeatRunning = false;
+
+  /// True after a refresh failed, until one succeeds again; keeps the
+  /// failure notice to one SnackBar per outage instead of one per tick.
+  bool _refreshFailing = false;
   bool _upgradeChecked = false;
   bool _sessionEnded = false;
 
-  Set<int> _seenMessageIds = {};
+  Set<String> _seenMessageIds = {};
 
   @override
   void initState() {
@@ -73,6 +83,7 @@ class _GroupMapPageState extends State<GroupMapPage>
     _refreshTimer = Timer.periodic(const Duration(seconds: 20), (_) {
       _refresh();
       _trySend(); // retry a fix that failed to send (e.g. was offline)
+      _heartbeat(); // stationary: no new fixes arrive from the stream
     });
   }
 
@@ -87,7 +98,10 @@ class _GroupMapPageState extends State<GroupMapPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _refresh();
+    if (state == AppLifecycleState.resumed) {
+      _refresh();
+      _heartbeat();
+    }
   }
 
   void _snack(String message) {
@@ -110,13 +124,32 @@ class _GroupMapPageState extends State<GroupMapPage>
         _state = state;
         _loading = false;
       });
+      _refreshFailing = false;
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
       if (e.code == 'invalid_member' || e.code == 'group_expired') {
         await _handleSessionInvalid(e);
+        return;
       }
+      _reportRefreshFailure(
+        e.code == 'bad_response' ? e.friendlyMessage : '更新に失敗しました',
+      );
+    } catch (e, st) {
+      // Never let a refresh fail silently or leave the spinner running.
+      debugPrint('get_state refresh failed: $e\n$st');
+      if (!mounted) return;
+      setState(() => _loading = false);
+      _reportRefreshFailure('更新に失敗しました');
     }
+  }
+
+  /// Shows [message] once per run of failed refreshes. The previous
+  /// state stays on screen; its freshness labels show its age.
+  void _reportRefreshFailure(String message) {
+    if (_refreshFailing || _sessionEnded) return;
+    _refreshFailing = true;
+    _snack(message);
   }
 
   /// SnackBar notices for a newly set meeting pin and for messages
@@ -204,8 +237,10 @@ class _GroupMapPageState extends State<GroupMapPage>
     final fix = PositionFix(
       latitude: position.latitude,
       longitude: position.longitude,
-      at: DateTime.now(),
+      // H3: the time the fix was taken, not the time it is sent.
+      at: fixTimestamp(position.timestamp, DateTime.now()),
     );
+    _lastFix = fix;
     _pendingFix = fix;
     _pendingAccuracy = position.accuracy;
     _trySend();
@@ -228,6 +263,7 @@ class _GroupMapPageState extends State<GroupMapPage>
         lat: fix.latitude,
         lng: fix.longitude,
         accuracy: _pendingAccuracy ?? 0,
+        recordedAt: fix.at,
       );
       _lastSent = fix;
       if (identical(_pendingFix, fix)) _pendingFix = null;
@@ -240,6 +276,36 @@ class _GroupMapPageState extends State<GroupMapPage>
       // on the next fix or refresh tick.
     } finally {
       _sending = false;
+    }
+  }
+
+  /// Stationary heartbeat (H2). With the stream's distance filter a
+  /// member who is not moving produces no fixes, so every 5 minutes a
+  /// fresh fix is requested and fed through the normal send path. If no
+  /// fresh fix can be had, nothing is sent: re-sending the old fix would
+  /// carry its old time and be ignored, so the pin ages honestly.
+  Future<void> _heartbeat() async {
+    if (_pendingFix != null || // the retry path covers an unsent fix
+        _sending ||
+        _heartbeatRunning ||
+        _sessionEnded) {
+      return;
+    }
+    if (!heartbeatDue(lastSent: _lastSent, now: DateTime.now())) return;
+    _heartbeatRunning = true;
+    try {
+      final position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 15),
+        ),
+      );
+      if (!mounted || _sessionEnded) return;
+      _onFix(position);
+    } catch (e) {
+      debugPrint('heartbeat fix failed: $e');
+    } finally {
+      _heartbeatRunning = false;
     }
   }
 
@@ -664,7 +730,7 @@ class _GroupMapPageState extends State<GroupMapPage>
   // ------------------------------------------------------------------
 
   void _recenterOnMe() {
-    final myPosition = _state?.me?.position ?? _pendingFix?.latLng;
+    final myPosition = _state?.me?.position ?? _lastFix?.latLng;
     if (myPosition == null) {
       _snack('まだ自分の位置が取得できていません');
       return;

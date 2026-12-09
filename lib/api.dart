@@ -36,10 +36,43 @@ String friendlyErrorMessage(String code) {
       return 'この操作はホストのみ可能です';
     case 'network':
       return '通信に失敗しました。電波の良い場所で再試行してください';
+    case 'bad_response':
+      return '最新の状態を取得できませんでした（アプリの更新が必要かもしれません）';
     default:
       return 'エラーが発生しました（$code）';
   }
 }
+
+/// Parses a get_state result. A payload that does not match the expected
+/// shape (e.g. a field type changed on the server) is reported as
+/// `ApiException('bad_response')` instead of escaping as a raw
+/// TypeError, so callers handle it like any other API failure.
+GroupState parseStateResponse(Map<String, dynamic> json) {
+  try {
+    return GroupState.fromJson(json);
+  } on TypeError {
+    throw const ApiException('bad_response');
+  } on FormatException {
+    throw const ApiException('bad_response');
+  }
+}
+
+/// RPC parameters for update_position. [recordedAt] is the time the fix
+/// was taken; it is sent as a UTC ISO-8601 string (H3: the server stores
+/// it instead of its own receive time, clamped to now()).
+Map<String, dynamic> positionParams(
+  String memberToken, {
+  required double lat,
+  required double lng,
+  required double accuracy,
+  required DateTime recordedAt,
+}) => {
+  'p_member_token': memberToken,
+  'p_lat': lat,
+  'p_lng': lng,
+  'p_accuracy': accuracy,
+  'p_recorded_at': recordedAt.toUtc().toIso8601String(),
+};
 
 /// Thin wrapper over the Supabase RPC functions that make up the
 /// backend contract. All data access goes through here.
@@ -92,7 +125,7 @@ class MeetupApi {
 
   Future<GroupState> getState(String memberToken) async {
     final result = await _call('get_state', {'p_member_token': memberToken});
-    return GroupState.fromJson(result);
+    return parseStateResponse(result);
   }
 
   Future<void> updatePosition(
@@ -100,13 +133,18 @@ class MeetupApi {
     required double lat,
     required double lng,
     required double accuracy,
+    required DateTime recordedAt,
   }) async {
-    await _call('update_position', {
-      'p_member_token': memberToken,
-      'p_lat': lat,
-      'p_lng': lng,
-      'p_accuracy': accuracy,
-    });
+    await _call(
+      'update_position',
+      positionParams(
+        memberToken,
+        lat: lat,
+        lng: lng,
+        accuracy: accuracy,
+        recordedAt: recordedAt,
+      ),
+    );
   }
 
   Future<void> setMeetingPin(

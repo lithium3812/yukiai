@@ -58,4 +58,24 @@ void main() {
       expect(label, contains('10:05'));
     });
   });
+
+  group('staleLabel with server (UTC) timestamps', () {
+    test('shows the local clock time of the same instant', () {
+      // As returned by get_state: a UTC timestamp with +00:00.
+      final updatedAt = DateTime.parse('2026-12-15T01:05:00+00:00');
+      expect(updatedAt.isUtc, isTrue);
+      final local = updatedAt.toLocal();
+      final hh = local.hour.toString().padLeft(2, '0');
+      final mm = local.minute.toString().padLeft(2, '0');
+      final label = staleLabel(
+        updatedAt,
+        updatedAt.add(const Duration(minutes: 25)),
+      );
+      expect(label, '25分前（最終確認 $hh:$mm）');
+      // In Japan (TZ=Asia/Tokyo, as CI runs the tests) this is 10:05.
+      if (DateTime.now().timeZoneOffset == const Duration(hours: 9)) {
+        expect(label, contains('10:05'));
+      }
+    });
+  });
 }

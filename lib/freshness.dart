@@ -23,8 +23,11 @@ String freshnessLabel(DateTime updatedAt, DateTime now) {
 }
 
 /// Label for stale pins: relative plus the absolute time of the last fix.
+/// The clock time is shown in the device's local zone (get_state returns
+/// UTC timestamps).
 String staleLabel(DateTime updatedAt, DateTime now) {
-  final hh = updatedAt.hour.toString().padLeft(2, '0');
-  final mm = updatedAt.minute.toString().padLeft(2, '0');
+  final local = updatedAt.toLocal();
+  final hh = local.hour.toString().padLeft(2, '0');
+  final mm = local.minute.toString().padLeft(2, '0');
   return '${freshnessLabel(updatedAt, now)}（最終確認 $hh:$mm）';
 }

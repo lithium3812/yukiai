@@ -26,4 +26,8 @@ jobs:
       - name: Analyze
         run: flutter analyze
       - name: Test
+        # Run in JST so time-zone bugs (UTC shown as local time) fail here
+        # as they would on users' phones; runners default to UTC.
+        env:
+          TZ: Asia/Tokyo
         run: flutter test

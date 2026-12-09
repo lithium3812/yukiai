@@ -2,60 +2,27 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:yukiai/models.dart';
 
+import 'get_state_fixture.dart';
+
 void main() {
   group('GroupState.fromJson', () {
-    final state = GroupState.fromJson({
-      'group_id': 'g1',
-      'group_token': 'Ab3dEf6hJk12',
-      'expires_at': '2026-12-16T05:00:00+09:00',
-      'me': {'member_id': 'm1', 'is_host': true},
-      'members': [
-        {
-          'member_id': 'm1',
-          'name': 'けんいち',
-          'is_host': true,
-          'lat': 36.8536,
-          'lng': 138.285,
-          'accuracy': 12.0,
-          'updated_at': '2026-12-15T10:00:00+09:00',
-        },
-        {
-          'member_id': 'm2',
-          'name': '友達',
-          'is_host': false,
-          'lat': null,
-          'lng': null,
-          'accuracy': null,
-          'updated_at': null,
-        },
-      ],
-      'meeting_pin': {
-        'lat': 36.85,
-        'lng': 138.28,
-        'set_by': 'm2',
-        'updated_at': '2026-12-15T09:55:00+09:00',
-      },
-      'messages': [
-        {
-          'id': 7,
-          'member_id': 'm2',
-          'name': '友達',
-          'code': 6,
-          'created_at': '2026-12-15T09:56:00+09:00',
-        },
-      ],
-    });
+    // Real get_state output (see get_state_fixture.dart).
+    final state = GroupState.fromJson(getStateFixture());
+    const hostId = 'f3548610-cc42-451c-a829-e3b27d582015';
+    const friendId = '3ab1929a-1fe9-44b0-bc63-39555076695c';
+    // 2026-12-08T16:53:57.590584+00:00
+    final serverInstant = DateTime.utc(2026, 12, 8, 16, 53, 57, 590, 584);
 
     test('parses group fields and expiry', () {
-      expect(state.groupId, 'g1');
-      expect(state.groupToken, 'Ab3dEf6hJk12');
-      expect(state.expiresAt, DateTime.parse('2026-12-16T05:00:00+09:00'));
+      expect(state.groupId, '11692740-ba9e-4161-a5c3-0b2fac458d38');
+      expect(state.groupToken, '2RBDY5AQGR5C');
+      expect(state.expiresAt, DateTime.utc(2026, 12, 9, 20));
     });
 
     test('parses me and host flag', () {
-      expect(state.myMemberId, 'm1');
+      expect(state.myMemberId, hostId);
       expect(state.iAmHost, isTrue);
-      expect(state.me?.name, 'けんいち');
+      expect(state.me?.name, 'ゆき');
     });
 
     test('member with a position parses coordinates', () {
@@ -63,7 +30,14 @@ void main() {
       expect(me.hasPosition, isTrue);
       expect(me.position?.latitude, 36.8536);
       expect(me.position?.longitude, 138.285);
-      expect(me.accuracy, 12.0);
+      expect(me.accuracy, 12.0); // sent as JSON int 12
+    });
+
+    test('server timestamps parse as the exact UTC instant', () {
+      final updatedAt = state.members[0].updatedAt!;
+      expect(updatedAt.isUtc, isTrue);
+      expect(updatedAt, serverInstant);
+      expect(updatedAt.microsecond, 584);
     });
 
     test('member without a position has null position', () {
@@ -76,13 +50,19 @@ void main() {
     test('parses the meeting pin', () {
       expect(state.meetingPin, isNotNull);
       expect(state.meetingPin?.position.latitude, 36.85);
-      expect(state.meetingPin?.setBy, 'm2');
+      expect(state.meetingPin?.setBy, friendId);
+      expect(state.meetingPin?.updatedAt, serverInstant);
     });
 
-    test('parses messages with canned text', () {
+    test('parses messages with uuid ids and canned text', () {
       expect(state.messages, hasLength(1));
-      expect(state.messages.single.code, 6);
-      expect(state.messages.single.text, '来てほしい');
+      final message = state.messages.single;
+      expect(message.id, '4401b7bb-a7ea-4e20-86b1-83e5f3559a4c');
+      expect(message.memberId, friendId);
+      expect(message.code, 6);
+      expect(message.text, '来てほしい');
+      expect(message.createdAt.isUtc, isTrue);
+      expect(message.createdAt, serverInstant);
     });
 
     test('null meeting pin parses as null', () {

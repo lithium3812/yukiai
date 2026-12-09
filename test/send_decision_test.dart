@@ -67,4 +67,64 @@ void main() {
       );
     });
   });
+
+  group('heartbeatDue', () {
+    test('never before the first send', () {
+      expect(heartbeatDue(lastSent: null, now: t0), isFalse);
+    });
+
+    test('not due at 4:59 since the last sent fix', () {
+      expect(
+        heartbeatDue(
+          lastSent: fixAt(t0),
+          now: t0.add(const Duration(minutes: 4, seconds: 59)),
+        ),
+        isFalse,
+      );
+    });
+
+    test('due at exactly 5:00 since the last sent fix', () {
+      expect(
+        heartbeatDue(
+          lastSent: fixAt(t0),
+          now: t0.add(const Duration(minutes: 5)),
+        ),
+        isTrue,
+      );
+    });
+
+    test('agrees with shouldSendPosition on the stationary interval', () {
+      expect(kStationaryResendInterval, const Duration(minutes: 5));
+      final last = fixAt(t0);
+      for (final elapsed in [
+        kStationaryResendInterval - const Duration(seconds: 1),
+        kStationaryResendInterval,
+      ]) {
+        final now = t0.add(elapsed);
+        // A stationary fix taken now: sent exactly when a heartbeat is due.
+        expect(
+          shouldSendPosition(current: fixAt(now), lastSent: last, now: now),
+          heartbeatDue(lastSent: last, now: now),
+          reason: 'elapsed $elapsed',
+        );
+      }
+    });
+  });
+
+  group('fixTimestamp', () {
+    final now = t0;
+
+    test('an earlier reported time is kept', () {
+      final reported = now.subtract(const Duration(minutes: 7));
+      expect(fixTimestamp(reported, now), reported);
+    });
+
+    test('a reported time ahead of the device clock is clamped to now', () {
+      expect(fixTimestamp(now.add(const Duration(seconds: 3)), now), now);
+    });
+
+    test('an equal time is returned unchanged', () {
+      expect(fixTimestamp(now, now), now);
+    });
+  });
 }

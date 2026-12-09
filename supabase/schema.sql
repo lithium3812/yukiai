@@ -6,7 +6,7 @@
 
 create extension if not exists pgcrypto;
 -- pg_cron drives the ADR-006 position_history retention job below
--- (see supabase-migration-003-position-history-retention.sql).
+-- (see migration-003-position-history-retention.sql).
 create extension if not exists pg_cron;
 
 -- ---------- tables ----------
@@ -231,9 +231,18 @@ end;
 $$;
 
 -- Send my current position (also archived to history, max 1 row / 30 s).
+-- p_recorded_at is the time the fix was taken on the device; it is
+-- clamped to now() and stored in both tables, and a fix not newer than
+-- the stored position is ignored (applied: false). It is optional so
+-- older app builds keep working (null = now()). The drop removes the
+-- pre-004 signature; see migration-004-position-recorded-at.sql.
+drop function if exists public.update_position(
+  text, double precision, double precision, double precision
+);
 create or replace function public.update_position(
   p_member_token text, p_lat double precision, p_lng double precision,
-  p_accuracy double precision default null
+  p_accuracy double precision default null,
+  p_recorded_at timestamptz default null
 )
 returns jsonb
 language plpgsql
@@ -242,6 +251,8 @@ set search_path = public
 as $$
 declare
   v_member public.members;
+  v_at timestamptz;
+  v_cur timestamptz;
   v_last timestamptz;
 begin
   select * into v_member from public._member_by_token(p_member_token);
@@ -255,18 +266,27 @@ begin
      or p_lat < -90 or p_lat > 90 or p_lng < -180 or p_lng > 180 then
     return jsonb_build_object('error', 'invalid_position');
   end if;
+  -- Device fix time, never later than the server's now().
+  v_at := least(coalesce(p_recorded_at, now()), now());
+  select updated_at into v_cur from public.positions
+  where member_id = v_member.id
+  for update;
+  if v_cur is not null and v_at <= v_cur then
+    -- Older than (or same as) the stored position: ignore it.
+    return jsonb_build_object('ok', true, 'applied', false);
+  end if;
   insert into public.positions (member_id, lat, lng, accuracy, updated_at)
-  values (v_member.id, p_lat, p_lng, p_accuracy, now())
+  values (v_member.id, p_lat, p_lng, p_accuracy, v_at)
   on conflict (member_id) do update
     set lat = excluded.lat, lng = excluded.lng,
         accuracy = excluded.accuracy, updated_at = excluded.updated_at;
   select max(recorded_at) into v_last from public.position_history
   where member_id = v_member.id;
-  if v_last is null or v_last < now() - interval '30 seconds' then
-    insert into public.position_history (member_id, lat, lng, accuracy)
-    values (v_member.id, p_lat, p_lng, p_accuracy);
+  if v_last is null or v_last < v_at - interval '30 seconds' then
+    insert into public.position_history (member_id, lat, lng, accuracy, recorded_at)
+    values (v_member.id, p_lat, p_lng, p_accuracy, v_at);
   end if;
-  return jsonb_build_object('ok', true);
+  return jsonb_build_object('ok', true, 'applied', true);
 end;
 $$;
 
@@ -461,7 +481,7 @@ $$;
 
 grant execute on function public.create_group(text, text) to anon;
 grant execute on function public.join_group(text, text, text) to anon;
-grant execute on function public.update_position(text, double precision, double precision, double precision) to anon;
+grant execute on function public.update_position(text, double precision, double precision, double precision, timestamptz) to anon;
 grant execute on function public.get_state(text) to anon;
 grant execute on function public.set_meeting_pin(text, double precision, double precision) to anon;
 grant execute on function public.clear_meeting_pin(text) to anon;

@@ -15,6 +15,11 @@ class PositionFix {
   LatLng get latLng => LatLng(latitude, longitude);
 }
 
+/// How long a stationary member goes without a send before their
+/// position is sent anyway (MVP spec: about every 5 minutes while
+/// stationary).
+const kStationaryResendInterval = Duration(minutes: 5);
+
 /// Decides whether [current] should be sent to the backend, given the
 /// last fix that was successfully sent ([lastSent], null before the
 /// first send).
@@ -31,9 +36,24 @@ bool shouldSendPosition({
 }) {
   if (lastSent == null) return true;
   final sinceLastSend = now.difference(lastSent.at);
-  if (sinceLastSend >= const Duration(minutes: 5)) return true;
+  if (sinceLastSend >= kStationaryResendInterval) return true;
   if (sinceLastSend < const Duration(seconds: 45)) return false;
   const distance = Distance();
   final moved = distance.as(LengthUnit.Meter, lastSent.latLng, current.latLng);
   return moved >= 30;
 }
+
+/// Whether a stationary heartbeat is due: a fix has been sent before and
+/// at least [kStationaryResendInterval] has passed since that fix was
+/// taken (the same reference point [shouldSendPosition] uses). Before
+/// the first send this is false; the position stream drives that one.
+bool heartbeatDue({required PositionFix? lastSent, required DateTime now}) {
+  if (lastSent == null) return false;
+  return now.difference(lastSent.at) >= kStationaryResendInterval;
+}
+
+/// The timestamp to record for a fix: the time the platform reports for
+/// it, but never later than [now]. A GPS time slightly ahead of the
+/// device clock would otherwise hold back the next send for up to 45 s.
+DateTime fixTimestamp(DateTime reported, DateTime now) =>
+    reported.isAfter(now) ? now : reported;
