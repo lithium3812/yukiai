@@ -787,7 +787,11 @@ class _GroupMapPageState extends State<GroupMapPage>
             ),
             children: [
               TileLayer(
-                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                // GSI pale (淡色地図). GSI serves it up to z18; above
+                // that the z18 tiles are upscaled instead of 404ing.
+                urlTemplate:
+                    'https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png',
+                maxNativeZoom: 18,
                 userAgentPackageName: 'ski.yukiai.app',
               ),
               if (_pseudo3d)
@@ -922,7 +926,9 @@ class _GroupMapPageState extends State<GroupMapPage>
               child: Padding(
                 padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                 child: Text(
-                  '© OpenStreetMap contributors / 出典：地理院タイル（国土地理院）',
+                  // Base map and hillshade: GSI. Pistes and lifts: OSM
+                  // (tool/fetch_pistes.py).
+                  '出典：地理院タイル（国土地理院） / コース・リフト © OpenStreetMap contributors',
                   style: TextStyle(fontSize: 10, color: Color(0xFF444444)),
                 ),
               ),
