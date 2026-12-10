@@ -787,11 +787,12 @@ class _GroupMapPageState extends State<GroupMapPage>
             ),
             children: [
               TileLayer(
-                // GSI pale (淡色地図). GSI serves it up to z18; above
-                // that the z18 tiles are upscaled instead of 404ing.
+                // GSI blank map (白地図, ADR-012). GSI serves it only
+                // for z5-14; above that the z14 tiles are upscaled,
+                // which is acceptable for this near-white base.
                 urlTemplate:
-                    'https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png',
-                maxNativeZoom: 18,
+                    'https://cyberjapandata.gsi.go.jp/xyz/blank/{z}/{x}/{y}.png',
+                maxNativeZoom: 14,
                 userAgentPackageName: 'ski.yukiai.app',
               ),
               if (_pseudo3d)
