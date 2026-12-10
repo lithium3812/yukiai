@@ -1,5 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
+import 'hatch.dart';
 import 'pistes.dart';
 
 /// Compact, always-visible map key: piste difficulty colours plus the
@@ -64,7 +67,8 @@ class _LegendRow extends StatelessWidget {
 
 /// The map's translucent fill (over the white card, as on the white
 /// base map) with an opaque base-colour border so the hue stays
-/// identifiable at low alpha.
+/// identifiable at low alpha. Hatched styles (advanced) also show the
+/// map's diagonal hatch over the fill.
 class _DifficultySwatch extends StatelessWidget {
   const _DifficultySwatch({required this.style});
 
@@ -78,8 +82,44 @@ class _DifficultySwatch extends StatelessWidget {
         color: style.fill,
         border: Border.all(color: style.base, width: 1.5),
       ),
+      child: style.hatched
+          ? const CustomPaint(
+              key: ValueKey('legend-hatch'),
+              painter: _HatchPainter(),
+              size: Size.infinite,
+            )
+          : null,
     );
   }
+}
+
+/// 45-degree hatch (bottom-left to top-right, as on the map) in the
+/// map's hatch colour and stroke width, clipped to the swatch.
+class _HatchPainter extends CustomPainter {
+  const _HatchPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = kHatchColor
+      ..strokeWidth = kHatchStrokeWidth;
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    // Line x + y = c on a y-down canvas runs up-right at 45 degrees;
+    // stepping c by spacing * sqrt(2) gives the perpendicular spacing.
+    final step = kLegendHatchSpacingPx * math.sqrt2;
+    for (var c = step / 2; c < size.width + size.height; c += step) {
+      canvas.drawLine(
+        Offset(c, 0),
+        Offset(c - size.height, size.height),
+        paint,
+      );
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_HatchPainter oldDelegate) => false;
 }
 
 /// Lift symbol: a dark line with a station dot at each end.

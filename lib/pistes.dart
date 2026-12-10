@@ -12,6 +12,7 @@ class DifficultyStyle {
     required this.label,
     required this.base,
     required this.alpha,
+    this.hatched = false,
   });
 
   /// OSM difficulty values drawn with this style. The first one is the
@@ -26,6 +27,11 @@ class DifficultyStyle {
 
   /// Fill alpha on the map.
   final double alpha;
+
+  /// Whether the map and legend overlay a diagonal hatch on the fill
+  /// (lib/hatch.dart). Used for advanced, whose black fill otherwise
+  /// blends into the hillshade (decided 2026-12-10).
+  final bool hatched;
 
   /// Translucent fill colour as drawn on the map.
   Color get fill => base.withValues(alpha: alpha);
@@ -53,6 +59,7 @@ const List<DifficultyStyle> kLegendDifficulties = [
     label: '上級',
     base: Color(0xFF212121),
     alpha: 0.18,
+    hatched: true,
   ),
   DifficultyStyle(
     difficulties: ['expert', 'freeride'],

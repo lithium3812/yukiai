@@ -32,6 +32,23 @@ void main() {
     }
   });
 
+  testWidgets('advanced swatch is hatched, intermediate is not', (
+    tester,
+  ) async {
+    await _pumpLegend(tester);
+    Finder hatchIn(String d) => find.descendant(
+      of: find.byKey(ValueKey('legend-$d')),
+      matching: find.byType(CustomPaint),
+    );
+    expect(hatchIn('advanced'), findsOneWidget);
+    expect(hatchIn('intermediate'), findsNothing);
+    expect(
+      tester.getSize(hatchIn('advanced')).isEmpty,
+      isFalse,
+      reason: 'hatch must fill the swatch',
+    );
+  });
+
   test('every difficulty in the bundled asset has a legend row', () {
     final raw = jsonDecode(
       File('assets/madarao_pistes.geojson').readAsStringSync(),

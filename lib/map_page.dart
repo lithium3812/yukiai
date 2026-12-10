@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
 import 'freshness.dart';
+import 'hatch.dart';
 import 'lift_labels.dart';
 import 'map_legend.dart';
 import 'models.dart';
@@ -62,6 +63,9 @@ class _GroupMapPageState extends State<GroupMapPage>
 
   GroupState? _state;
   ResortOverlay _overlay = ResortOverlay.empty;
+
+  /// Advanced-piste hatch, computed once when the overlay loads.
+  List<List<LatLng>> _advancedHatch = const [];
   bool _loading = true;
 
   /// Pseudo-3D terrain (GSI hillshade) overlay. Off by default: on a
@@ -96,7 +100,13 @@ class _GroupMapPageState extends State<GroupMapPage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     loadMadaraoOverlay().then((overlay) {
-      if (mounted) setState(() => _overlay = overlay);
+      final hatch = advancedHatchLines(overlay);
+      if (mounted) {
+        setState(() {
+          _overlay = overlay;
+          _advancedHatch = hatch;
+        });
+      }
     });
     _refresh();
     _startLocation();
@@ -126,9 +136,8 @@ class _GroupMapPageState extends State<GroupMapPage>
 
   void _snack(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   // ------------------------------------------------------------------
@@ -190,8 +199,7 @@ class _GroupMapPageState extends State<GroupMapPage>
       _snack('集合ピンが解除されました');
     }
     for (final m in next.messages) {
-      if (_seenMessageIds.add(m.id) &&
-          m.memberId != widget.session.memberId) {
+      if (_seenMessageIds.add(m.id) && m.memberId != widget.session.memberId) {
         _snack('${m.name}：${m.text}');
       }
     }
@@ -458,10 +466,7 @@ class _GroupMapPageState extends State<GroupMapPage>
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      '定型文',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
+                    Text('定型文', style: Theme.of(context).textTheme.titleMedium),
                     const SizedBox(height: 8),
                     if (messages.isEmpty)
                       const Text('まだメッセージはありません')
@@ -568,8 +573,7 @@ class _GroupMapPageState extends State<GroupMapPage>
                             onPressed: () async {
                               await Clipboard.setData(
                                 ClipboardData(
-                                  text:
-                                      'Yukiaiのグループ招待コード：${state.groupToken}',
+                                  text: 'Yukiaiのグループ招待コード：${state.groupToken}',
                                 ),
                               );
                               if (sheetContext.mounted) {
@@ -603,19 +607,16 @@ class _GroupMapPageState extends State<GroupMapPage>
                                 '${m.isHost ? '・ホスト' : ''}',
                               ),
                               subtitle: Text(freshness),
-                              trailing:
-                                  (state.iAmHost && !isMe)
-                                      ? IconButton(
-                                          icon: const Icon(
-                                            Icons.person_remove,
-                                          ),
-                                          tooltip: 'メンバーを外す',
-                                          onPressed: () async {
-                                            await _removeMember(m);
-                                            setSheetState(() {});
-                                          },
-                                        )
-                                      : null,
+                              trailing: (state.iAmHost && !isMe)
+                                  ? IconButton(
+                                      icon: const Icon(Icons.person_remove),
+                                      tooltip: 'メンバーを外す',
+                                      onPressed: () async {
+                                        await _removeMember(m);
+                                        setSheetState(() {});
+                                      },
+                                    )
+                                  : null,
                             );
                           },
                         ),
@@ -792,8 +793,7 @@ class _GroupMapPageState extends State<GroupMapPage>
                 // GSI blank map (白地図, ADR-012). GSI serves it only
                 // for z5-14; above that the z14 tiles are upscaled,
                 // which is acceptable for this near-white base.
-                urlTemplate:
-                    'https://cyberjapandata.gsi.go.jp/xyz/blank/{z}/{x}/{y}.png',
+                urlTemplate: 'https://cyberjapandata.gsi.go.jp/xyz/blank/{z}/{x}/{y}.png',
                 maxNativeZoom: 14,
                 userAgentPackageName: 'ski.yukiai.app',
               ),
@@ -825,6 +825,19 @@ class _GroupMapPageState extends State<GroupMapPage>
                           color: area.fillColor,
                           borderStrokeWidth: 0,
                         ),
+                  ],
+                ),
+              // Advanced-piste hatch: above the fills, below the lifts.
+              // No hit handling, so long-press still places the pin.
+              if (_advancedHatch.isNotEmpty)
+                PolylineLayer(
+                  polylines: [
+                    for (final segment in _advancedHatch)
+                      Polyline(
+                        points: segment,
+                        color: kHatchColor,
+                        strokeWidth: kHatchStrokeWidth,
+                      ),
                   ],
                 ),
               // Lifts: all white casings first, then all dark cores, so a
@@ -913,11 +926,7 @@ class _GroupMapPageState extends State<GroupMapPage>
                                 ),
                               ),
                             ),
-                            const Icon(
-                              Icons.flag,
-                              color: Colors.red,
-                              size: 36,
-                            ),
+                            const Icon(Icons.flag, color: Colors.red, size: 36),
                           ],
                         ),
                       ),
@@ -1015,7 +1024,11 @@ class _GroupMapPageState extends State<GroupMapPage>
 }
 
 class _MemberPin extends StatelessWidget {
-  const _MemberPin({required this.member, required this.isMe, required this.now});
+  const _MemberPin({
+    required this.member,
+    required this.isMe,
+    required this.now,
+  });
 
   final MemberState member;
   final bool isMe;
