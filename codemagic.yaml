@@ -44,11 +44,22 @@ workflows:
       - name: Run tests
         script: |
           flutter test
-      - name: Build IPA and bump build number from TestFlight
+      # iOS build number = Codemagic's BUILD_NUMBER (auto-incremented on every
+      # build of this workflow, so unique and increasing without any App Store
+      # Connect query). Only if BUILD_NUMBER is unset do we fall back to
+      # latest TestFlight build number + 1, which silently becomes 1 if the
+      # query fails.
+      - name: Build IPA with Codemagic BUILD_NUMBER as build number
         script: |
-          LATEST=$(app-store-connect get-latest-testflight-build-number "$BUNDLE_ID" 2>/dev/null || echo 0)
-          BUILD_NUM=$((${LATEST:-0} + 1))
-          echo "Using build number: $BUILD_NUM"
+          if [ -n "${BUILD_NUMBER:-}" ]; then
+            BUILD_NUM="$BUILD_NUMBER"
+            echo "Using Codemagic BUILD_NUMBER as build number: $BUILD_NUM"
+          else
+            echo "WARNING: BUILD_NUMBER is unset; falling back to latest TestFlight build number + 1"
+            LATEST=$(app-store-connect get-latest-testflight-build-number "$BUNDLE_ID" 2>/dev/null || echo 0)
+            BUILD_NUM=$((${LATEST:-0} + 1))
+            echo "Using build number: $BUILD_NUM"
+          fi
           flutter build ipa --release \
             --build-number="$BUILD_NUM" \
             --export-options-plist=/Users/builder/export_options.plist
