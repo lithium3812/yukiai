@@ -66,7 +66,13 @@ workflows:
     publishing:
       app_store_connect:
         auth: integration
-        submit_to_testflight: true
+        # Internal TestFlight only. submit_to_testflight submits the build to
+        # TestFlight beta review, i.e. external testing, which needs Beta App
+        # Information this app does not have. Keep it false; beta_groups adds
+        # the processed build to the internal group instead.
+        submit_to_testflight: false
+        beta_groups:
+          - 自分
 
   # Compile-only check that needs no Apple Developer account, no signing and
   # no App Store Connect integration. Proves the iOS native build (Xcode +
