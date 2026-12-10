@@ -41,6 +41,7 @@ Single test file: `flutter test test/<name>_test.dart`. CI (GitHub Actions) runs
 - Piste areas are only partly real OSM polygons. Most groomed runs exist in OSM only as centerlines, so the generator buffers them into ribbons of a fixed width per difficulty and merges each difficulty into one shape. Ribbon widths are estimates, not surveyed run widths.
 - The pseudo-3D hillshade layer is OFF by default and the toggle turns it on, at reduced strength (`kHillshadeOpacity` = 0.40 in `lib/terrain_tiles.dart`). This reverses ADR-010's default-on after a real-device test on 2026-12-09, where the relief competed with piste/lift/pin information. That is a product decision, not a bug.
 - The map camera's centre is held inside the resort area, and the minimum zoom is 13 (ADR-009: `kMadaraoCameraBounds` and `kMapMinZoom` in `lib/map_page.dart`). Users cannot scroll away from the resort by design.
+- Lift labels are hidden below zoom 14 (`kLiftLabelMinZoom` in `lib/lift_labels.dart`), and at any zoom some labels are dropped when they would overlap a longer lift's label (ADR-013). This is intended, not missing data — every bundled lift has a name.
 
 ## Distribution
 
