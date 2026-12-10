@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import 'hatch.dart';
+import 'lift_direction.dart';
 import 'map_style_tuning.dart';
 import 'pistes.dart';
 
@@ -140,34 +141,59 @@ class _HatchPainter extends CustomPainter {
   bool shouldRepaint(_HatchPainter oldDelegate) => oldDelegate.color != color;
 }
 
-/// Lift symbol: a dark line with a station dot at each end.
+/// Lift symbol, as on the map: a dark line with the boarding dot at the
+/// bottom-left and the uphill arrowhead at the top-right.
 class _LiftSymbol extends StatelessWidget {
   const _LiftSymbol();
 
   @override
   Widget build(BuildContext context) {
-    return const CustomPaint(painter: _LiftSymbolPainter());
+    return const CustomPaint(
+      key: ValueKey('legend-lift'),
+      painter: _LiftSymbolPainter(),
+      size: Size.infinite,
+    );
   }
 }
 
+/// Draws the lift symbol with the map's shared [arrowheadPath], scaled
+/// down for the 14x10 legend box. No white casing: the swatch sits on
+/// the white card, where a casing would be invisible.
 class _LiftSymbolPainter extends CustomPainter {
   const _LiftSymbolPainter();
 
-  static const Color _color = Color(0xFF212121);
+  static const Color _color = LiftLine.coreColor;
   static const double _dotRadius = 2.0;
+  static const double _lineWidth = 1.5;
+  static const double _arrowLength = 5.0;
+  static const double _arrowBase = 4.5;
+
+  /// Inset of the arrow tip from the top-right corner. Smaller than the
+  /// dot radius, so the line between dot and arrowhead stays visible.
+  static const double _tipInset = 1.0;
 
   @override
   void paint(Canvas canvas, Size size) {
     final start = Offset(_dotRadius, size.height - _dotRadius);
-    final end = Offset(size.width - _dotRadius, _dotRadius);
-    final line = Paint()
-      ..color = _color
-      ..strokeWidth = 1.5
-      ..strokeCap = StrokeCap.round;
-    canvas.drawLine(start, end, line);
-    final dot = Paint()..color = _color;
-    canvas.drawCircle(start, _dotRadius, dot);
-    canvas.drawCircle(end, _dotRadius, dot);
+    final tip = Offset(size.width - _tipInset, _tipInset);
+    final dir = tip - start;
+    final angle = math.atan2(dir.dy, dir.dx);
+    // Stop the line at the arrowhead's base so the butt end cannot poke
+    // out past the triangle's sides.
+    final lineEnd = tip - Offset.fromDirection(angle, _arrowLength);
+    final fill = Paint()..color = _color;
+    canvas.drawLine(
+      start,
+      lineEnd,
+      Paint()
+        ..color = _color
+        ..strokeWidth = _lineWidth,
+    );
+    canvas.drawCircle(start, _dotRadius, fill);
+    canvas.drawPath(
+      arrowheadPath(tip, angle, length: _arrowLength, base: _arrowBase),
+      fill,
+    );
   }
 
   @override
