@@ -12,6 +12,7 @@ import 'freshness.dart';
 import 'hatch.dart';
 import 'lift_labels.dart';
 import 'map_legend.dart';
+import 'map_style_tuning.dart';
 import 'models.dart';
 import 'pistes.dart';
 import 'send_decision.dart';
@@ -46,12 +47,18 @@ class GroupMapPage extends StatefulWidget {
     required this.api,
     required this.store,
     required this.onSessionEnded,
+    this.devPanelEnabled = kDevPanel,
   });
 
   final Session session;
   final MeetupApi api;
   final SessionStore store;
   final VoidCallback onSessionEnded;
+
+  /// Shows the dev style tuning button. Defaults to [kDevPanel] (false
+  /// unless built with --dart-define=DEV_PANEL=true); overridable for
+  /// tests.
+  final bool devPanelEnabled;
 
   @override
   State<GroupMapPage> createState() => _GroupMapPageState();
@@ -73,6 +80,10 @@ class _GroupMapPageState extends State<GroupMapPage>
   /// and pin information, which reverses ADR-010's default-on. The
   /// switch still turns it on.
   bool _pseudo3d = false;
+
+  /// Live style values. Only the dev tuning panel changes them; in
+  /// normal builds they stay at the constants' defaults.
+  MapStyleTuning _tuning = MapStyleTuning.defaults;
 
   Timer? _refreshTimer;
   StreamSubscription<Position>? _positionSub;
@@ -100,7 +111,10 @@ class _GroupMapPageState extends State<GroupMapPage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     loadMadaraoOverlay().then((overlay) {
-      final hatch = advancedHatchLines(overlay);
+      final hatch = advancedHatchLines(
+        overlay,
+        spacingMeters: _tuning.hatchSpacingMeters,
+      );
       if (mounted) {
         setState(() {
           _overlay = overlay;
@@ -747,6 +761,39 @@ class _GroupMapPageState extends State<GroupMapPage>
   }
 
   // ------------------------------------------------------------------
+  // Dev style tuning (only reachable when widget.devPanelEnabled)
+  // ------------------------------------------------------------------
+
+  void _setTuning(MapStyleTuning next) {
+    setState(() {
+      if (next.hatchSpacingMeters != _tuning.hatchSpacingMeters) {
+        _advancedHatch = advancedHatchLines(
+          _overlay,
+          spacingMeters: next.hatchSpacingMeters,
+        );
+      }
+      _tuning = next;
+    });
+  }
+
+  Future<void> _showTuningPanel() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      // Keep the map undimmed so changes can be judged while tuning.
+      barrierColor: Colors.transparent,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) => MapStyleTuningPanel(
+          value: _tuning,
+          onChanged: (next) {
+            _setTuning(next);
+            setSheetState(() {});
+          },
+        ),
+      ),
+    );
+  }
+
+  // ------------------------------------------------------------------
   // Build
   // ------------------------------------------------------------------
 
@@ -807,8 +854,10 @@ class _GroupMapPageState extends State<GroupMapPage>
                   tileProvider: BundledHillshadeTileProvider(),
                   minNativeZoom: kHillshadeMinZoom,
                   maxNativeZoom: kHillshadeMaxZoom,
-                  tileBuilder: (context, tileWidget, tile) =>
-                      Opacity(opacity: kHillshadeOpacity, child: tileWidget),
+                  tileBuilder: (context, tileWidget, tile) => Opacity(
+                    opacity: _tuning.hillshadeOpacity,
+                    child: tileWidget,
+                  ),
                 ),
               if (_overlay.areas.isNotEmpty)
                 // No hit handling, so long-press for the meeting pin
@@ -822,7 +871,7 @@ class _GroupMapPageState extends State<GroupMapPage>
                           holePointsList: area.holes[i].isEmpty
                               ? null
                               : area.holes[i],
-                          color: area.fillColor,
+                          color: _tuning.areaFill(area),
                           borderStrokeWidth: 0,
                         ),
                   ],
@@ -835,7 +884,7 @@ class _GroupMapPageState extends State<GroupMapPage>
                     for (final segment in _advancedHatch)
                       Polyline(
                         points: segment,
-                        color: kHatchColor,
+                        color: _tuning.hatchColor,
                         strokeWidth: kHatchStrokeWidth,
                       ),
                   ],
@@ -877,7 +926,10 @@ class _GroupMapPageState extends State<GroupMapPage>
               // Lift names: zoom-gated and overlap-free; below the pins
               // and ignoring pointers (see lib/lift_labels.dart).
               if (_overlay.lifts.isNotEmpty)
-                LiftLabelLayer(lifts: _overlay.lifts),
+                LiftLabelLayer(
+                  lifts: _overlay.lifts,
+                  fontSize: _tuning.liftLabelFontSize,
+                ),
               if (state != null)
                 MarkerLayer(
                   markers: [
@@ -963,10 +1015,19 @@ class _GroupMapPageState extends State<GroupMapPage>
                 // Always visible: difficulty colours mean nothing without
                 // a key (2026-12-10 device feedback). Left inset matches
                 // the Card's default 4dp margin.
-                const Padding(
-                  padding: EdgeInsets.only(left: 4),
-                  child: PisteLegend(),
+                Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: PisteLegend(tuning: _tuning),
                 ),
+                if (widget.devPanelEnabled) ...[
+                  const SizedBox(height: 8),
+                  IconButton.filledTonal(
+                    key: const ValueKey('dev-tuning-button'),
+                    icon: const Icon(Icons.tune),
+                    tooltip: 'Style tuning (dev)',
+                    onPressed: _showTuningPanel,
+                  ),
+                ],
               ],
             ),
           ),

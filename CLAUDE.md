@@ -47,4 +47,5 @@ Single test file: `flutter test test/<name>_test.dart`. CI (GitHub Actions) runs
 
 - Android debug APK: GitHub Actions workflow `build-android.yml`.
 - iOS: Codemagic workflow `ios-testflight` in `codemagic.yaml`. Its App Store Connect integration must be named exactly `Yukiai`.
+- `DEV_PANEL` / Codemagic workflow `ios-testflight-tuning` is a dev-only build for picking map style values on device; chosen values get baked into the constants afterwards.
 - Database schema and migrations live in `supabase/` in this repo (`schema.sql` is canonical; migrations are numbered and applied in order).

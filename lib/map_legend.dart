@@ -3,13 +3,18 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import 'hatch.dart';
+import 'map_style_tuning.dart';
 import 'pistes.dart';
 
 /// Compact, always-visible map key: piste difficulty colours plus the
 /// lift symbol. Colours come from [kLegendDifficulties], the same table
-/// the piste fills use.
+/// the piste fills use; alphas and the hatch colour come from [tuning]
+/// (the dev tuning panel's live values), defaulting to the constants.
 class PisteLegend extends StatelessWidget {
-  const PisteLegend({super.key});
+  const PisteLegend({super.key, this.tuning});
+
+  /// Live style overrides; null means [MapStyleTuning.defaults].
+  final MapStyleTuning? tuning;
 
   static const Color _background = Color(0xE6FFFFFF);
   static const TextStyle _labelStyle = TextStyle(
@@ -19,6 +24,7 @@ class PisteLegend extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tuning = this.tuning ?? MapStyleTuning.defaults;
     return DecoratedBox(
       decoration: BoxDecoration(
         color: _background,
@@ -32,7 +38,11 @@ class PisteLegend extends StatelessWidget {
           children: [
             for (final style in kLegendDifficulties)
               _LegendRow(
-                symbol: _DifficultySwatch(style: style),
+                symbol: _DifficultySwatch(
+                  style: style,
+                  fill: tuning.fillFor(style),
+                  hatchColor: tuning.hatchColor,
+                ),
                 label: style.label,
               ),
             const _LegendRow(symbol: _LiftSymbol(), label: 'リフト'),
@@ -70,22 +80,28 @@ class _LegendRow extends StatelessWidget {
 /// identifiable at low alpha. Hatched styles (advanced) also show the
 /// map's diagonal hatch over the fill.
 class _DifficultySwatch extends StatelessWidget {
-  const _DifficultySwatch({required this.style});
+  const _DifficultySwatch({
+    required this.style,
+    required this.fill,
+    required this.hatchColor,
+  });
 
   final DifficultyStyle style;
+  final Color fill;
+  final Color hatchColor;
 
   @override
   Widget build(BuildContext context) {
     return Container(
       key: ValueKey('legend-${style.difficulties.first}'),
       decoration: BoxDecoration(
-        color: style.fill,
+        color: fill,
         border: Border.all(color: style.base, width: 1.5),
       ),
       child: style.hatched
-          ? const CustomPaint(
-              key: ValueKey('legend-hatch'),
-              painter: _HatchPainter(),
+          ? CustomPaint(
+              key: const ValueKey('legend-hatch'),
+              painter: _HatchPainter(hatchColor),
               size: Size.infinite,
             )
           : null,
@@ -94,14 +110,16 @@ class _DifficultySwatch extends StatelessWidget {
 }
 
 /// 45-degree hatch (bottom-left to top-right, as on the map) in the
-/// map's hatch colour and stroke width, clipped to the swatch.
+/// map's hatch colour ([color], kHatchColor by default) and stroke width, clipped to the swatch.
 class _HatchPainter extends CustomPainter {
-  const _HatchPainter();
+  const _HatchPainter(this.color);
+
+  final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = kHatchColor
+      ..color = color
       ..strokeWidth = kHatchStrokeWidth;
     canvas.save();
     canvas.clipRect(Offset.zero & size);
@@ -119,7 +137,7 @@ class _HatchPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_HatchPainter oldDelegate) => false;
+  bool shouldRepaint(_HatchPainter oldDelegate) => oldDelegate.color != color;
 }
 
 /// Lift symbol: a dark line with a station dot at each end.

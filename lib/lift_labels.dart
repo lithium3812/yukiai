@@ -8,6 +8,9 @@ import 'pistes.dart';
 /// 28–61 px long and labels would bury the lines.
 const double kLiftLabelMinZoom = 14;
 
+/// Default lift label font size in logical pixels.
+const double kLiftLabelFontSize = 11;
+
 /// Padding around the measured text when testing labels for overlap.
 const double kLiftLabelPadding = 3;
 
@@ -59,28 +62,33 @@ List<LiftLabelCandidate> selectLiftLabels(
 /// One lift label: dark text with a white halo (the same text drawn
 /// twice, a white stroke underneath and the fill on top), single line.
 class LiftLabel extends StatelessWidget {
-  const LiftLabel(this.label, {super.key});
+  const LiftLabel(this.label, {super.key, this.fontSize = kLiftLabelFontSize});
 
   final String label;
+
+  /// Font size; [kLiftLabelFontSize] unless the dev tuning panel
+  /// overrides it.
+  final double fontSize;
 
   static const Color fillColor = Color(0xFF212121);
   static const Color haloColor = Color(0xFFFFFFFF);
   static const double haloWidth = 3;
 
   static const TextStyle textStyle = TextStyle(
-    fontSize: 11,
+    fontSize: kLiftLabelFontSize,
     fontWeight: FontWeight.w600,
   );
 
   @override
   Widget build(BuildContext context) {
+    final style = textStyle.copyWith(fontSize: fontSize);
     return Stack(
       children: [
         Text(
           label,
           maxLines: 1,
           softWrap: false,
-          style: textStyle.copyWith(
+          style: style.copyWith(
             foreground: Paint()
               ..style = PaintingStyle.stroke
               ..strokeWidth = haloWidth
@@ -92,7 +100,7 @@ class LiftLabel extends StatelessWidget {
           label,
           maxLines: 1,
           softWrap: false,
-          style: textStyle.copyWith(color: fillColor),
+          style: style.copyWith(color: fillColor),
         ),
       ],
     );
@@ -115,15 +123,22 @@ class _LabelSource {
 /// lift's label or leave the screen. Wrapped in [IgnorePointer] so
 /// labels never block long-press or pin taps.
 class LiftLabelLayer extends StatelessWidget {
-  const LiftLabelLayer({super.key, required this.lifts});
+  const LiftLabelLayer({
+    super.key,
+    required this.lifts,
+    this.fontSize = kLiftLabelFontSize,
+  });
 
   final List<LiftLine> lifts;
+
+  /// Label font size (overridable from the dev tuning panel).
+  final double fontSize;
 
   // Midpoints and lengths are computed once per lift list.
   static final Expando<List<_LabelSource>> _sources = Expando();
 
-  // Text sizes never change for a given label and text scale.
-  static final Map<(String, TextScaler), Size> _sizes = {};
+  // Text sizes never change for a given label, font size and text scale.
+  static final Map<(String, double, TextScaler), Size> _sizes = {};
 
   static List<_LabelSource> _sourcesFor(List<LiftLine> lifts) =>
       _sources[lifts] ??= [
@@ -132,10 +147,13 @@ class LiftLabelLayer extends StatelessWidget {
             _LabelSource(label, lift.length, lift.midpoint),
       ];
 
-  static Size _measure(String label, TextScaler scaler) =>
-      _sizes[(label, scaler)] ??= () {
+  static Size _measure(String label, double fontSize, TextScaler scaler) =>
+      _sizes[(label, fontSize, scaler)] ??= () {
         final painter = TextPainter(
-          text: TextSpan(text: label, style: LiftLabel.textStyle),
+          text: TextSpan(
+            text: label,
+            style: LiftLabel.textStyle.copyWith(fontSize: fontSize),
+          ),
           maxLines: 1,
           textDirection: TextDirection.ltr,
           textScaler: scaler,
@@ -155,7 +173,7 @@ class LiftLabelLayer extends StatelessWidget {
     final midpoints = Map<LiftLabelCandidate, LatLng>.identity();
     final candidates = <LiftLabelCandidate>[];
     for (final source in sources) {
-      final size = _measure(source.label, scaler);
+      final size = _measure(source.label, fontSize, scaler);
       final candidate = LiftLabelCandidate(
         label: source.label,
         length: source.length,
@@ -180,7 +198,9 @@ class LiftLabelLayer extends StatelessWidget {
               point: midpoints[candidate]!,
               width: candidate.rect.width,
               height: candidate.rect.height,
-              child: Center(child: LiftLabel(candidate.label)),
+              child: Center(
+                child: LiftLabel(candidate.label, fontSize: fontSize),
+              ),
             ),
         ],
       ),

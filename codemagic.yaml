@@ -78,6 +78,68 @@ workflows:
         #   configured in App Store Connect.
         submit_to_testflight: false
 
+  # Dev tuning build: same as ios-testflight, but compiled with
+  # --dart-define=DEV_PANEL=true so the map page shows the style tuning
+  # panel (lib/map_style_tuning.dart). Use it to pick style values on a
+  # device, then bake them into the constants; never ship it as a release.
+  # Codemagic's BUILD_NUMBER counter is per workflow, so this workflow sets
+  # BUILD_NUMBER_OFFSET: "100" in its vars below: tuning builds are numbered
+  # 101, 102, ..., above ios-testflight's own counter so uploads do not
+  # collide. If ios-testflight build numbers ever approach 100, raise this
+  # offset.
+  ios-testflight-tuning:
+    name: iOS TestFlight (style tuning panel)
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: Yukiai
+    environment:
+      groups:
+        - signing
+      vars:
+        BUNDLE_ID: "ski.yukiai.app"
+        BUILD_NUMBER_OFFSET: "100"
+      flutter: 3.50.1
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Set up code signing
+        script: |
+          keychain initialize
+          app-store-connect fetch-signing-files "$BUNDLE_ID" --type IOS_APP_STORE --create
+          keychain add-certificates
+          xcode-project use-profiles
+      - name: Get Flutter packages
+        script: |
+          flutter pub get
+      - name: Analyze
+        script: |
+          flutter analyze
+      - name: Run tests
+        script: |
+          flutter test
+      - name: Build IPA with DEV_PANEL=true
+        script: |
+          set -euo pipefail
+          if [ -z "${BUILD_NUMBER:-}" ]; then
+            echo "ERROR: BUILD_NUMBER is not set (not running on Codemagic?)" >&2
+            exit 1
+          fi
+          BUILD_NUM=$(( BUILD_NUMBER + ${BUILD_NUMBER_OFFSET:-0} ))
+          echo "Using build number: $BUILD_NUM"
+          flutter build ipa --release \
+            --build-number="$BUILD_NUM" \
+            --dart-define=DEV_PANEL=true \
+            --export-options-plist=/Users/builder/export_options.plist
+    artifacts:
+      - build/ios/ipa/*.ipa
+    publishing:
+      app_store_connect:
+        auth: integration
+        # Same as ios-testflight: upload only; internal group gets the
+        # build via automatic distribution.
+        submit_to_testflight: false
+
   # Compile-only check that needs no Apple Developer account, no signing and
   # no App Store Connect integration. Proves the iOS native build (Xcode +
   # CocoaPods) succeeds before the first signed TestFlight build.
