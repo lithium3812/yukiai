@@ -19,7 +19,7 @@ const double kHatchAngleDegrees = 45;
 
 /// Hatch line colour (#212121) and alpha.
 const Color kHatchBaseColor = Color(0xFF212121);
-const double kHatchAlpha = 0.35;
+const double kHatchAlpha = 0.80;
 
 /// Hatch line width in logical pixels.
 const double kHatchStrokeWidth = 0.8;

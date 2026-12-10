@@ -58,6 +58,6 @@ void main() {
   });
 
   test('hillshade blends at reduced strength (a hint, not the main visual)', () {
-    expect(kHillshadeOpacity, closeTo(0.40, 0.001));
+    expect(kHillshadeOpacity, closeTo(0.23, 0.001));
   });
 }

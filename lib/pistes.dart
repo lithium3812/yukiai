@@ -46,13 +46,13 @@ const List<DifficultyStyle> kLegendDifficulties = [
     difficulties: ['easy'],
     label: '初級',
     base: Color(0xFF4CAF50),
-    alpha: 0.20,
+    alpha: 0.40,
   ),
   DifficultyStyle(
     difficulties: ['intermediate'],
     label: '中級',
     base: Color(0xFFE53935),
-    alpha: 0.20,
+    alpha: 0.40,
   ),
   DifficultyStyle(
     difficulties: ['advanced'],
@@ -65,7 +65,7 @@ const List<DifficultyStyle> kLegendDifficulties = [
     difficulties: ['expert', 'freeride'],
     label: '最上級・非圧雪',
     base: Color(0xFF6A1B9A),
-    alpha: 0.22,
+    alpha: 0.20,
   ),
 ];
 

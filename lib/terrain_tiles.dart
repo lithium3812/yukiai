@@ -53,8 +53,9 @@ const int kHillshadeMaxZoom = 15;
 
 /// Opacity the hillshade is blended at over the base map when the
 /// pseudo-3D toggle is on. Kept low so relief reads as a hint and does
-/// not compete with pistes, lifts and pins (was 0.45 before 2026-12-09).
-const double kHillshadeOpacity = 0.40;
+/// not compete with pistes, lifts and pins (0.45 before 2026-12-09, 0.40
+/// until tuned on device on 2026-12-10).
+const double kHillshadeOpacity = 0.23;
 
 /// XYZ tile X for a longitude at [zoom] (Web Mercator / slippy map).
 int tileXForLongitude(double longitude, int zoom) {

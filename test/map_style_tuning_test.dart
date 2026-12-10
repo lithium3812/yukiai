@@ -103,13 +103,13 @@ void main() {
   test('readout lists every value with its default', () {
     expect(
       MapStyleTuning.defaults.readout,
-      'easy_alpha: 0.20\n'
-      'intermediate_alpha: 0.20\n'
+      'easy_alpha: 0.40\n'
+      'intermediate_alpha: 0.40\n'
       'advanced_alpha: 0.18\n'
-      'expert_alpha: 0.22\n'
+      'expert_alpha: 0.20\n'
       'hatch_spacing_m: 30\n'
-      'hatch_alpha: 0.35\n'
-      'hillshade_opacity: 0.40\n'
+      'hatch_alpha: 0.80\n'
+      'hillshade_opacity: 0.23\n'
       'lift_label_font_size: 11.0',
     );
   });
@@ -213,8 +213,8 @@ void main() {
     expect(advanced, greaterThan(0.18));
     expect(advanced, lessThanOrEqualTo(kPisteAlphaRange.max));
     // Other values untouched.
-    expect(text, contains('easy_alpha: 0.20'));
-    expect(text, contains('hatch_alpha: 0.35'));
+    expect(text, contains('easy_alpha: 0.40'));
+    expect(text, contains('hatch_alpha: 0.80'));
 
     final reset = find.byKey(const ValueKey('tuning-reset'));
     await tester.ensureVisible(reset);

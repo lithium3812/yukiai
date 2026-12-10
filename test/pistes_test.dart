@@ -183,11 +183,11 @@ void main() {
 
     test('difficulty fills stay translucent (shadow-like, ADR-007)', () {
       const expected = {
-        'easy': 0.20,
-        'intermediate': 0.20,
+        'easy': 0.40,
+        'intermediate': 0.40,
         'advanced': 0.18,
-        'expert': 0.22,
-        'freeride': 0.22,
+        'expert': 0.20,
+        'freeride': 0.20,
       };
       expected.forEach((difficulty, alpha) {
         final fill = PisteArea(
@@ -196,7 +196,9 @@ void main() {
           holes: const [],
         ).fillColor;
         expect(fill.a, closeTo(alpha, 0.005), reason: difficulty);
-        expect(fill.a, lessThan(0.3), reason: difficulty);
+        // Ceiling raised from < 0.3 (ADR-011) to <= 0.40 after the
+        // on-device tuning of 2026-12-10 (easy/intermediate chosen at 0.40).
+        expect(fill.a, lessThanOrEqualTo(0.40 + 1e-9), reason: difficulty);
       });
     });
 
