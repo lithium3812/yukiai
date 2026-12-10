@@ -31,9 +31,10 @@ class DifficultyStyle {
   Color get fill => base.withValues(alpha: alpha);
 }
 
-/// Difficulty styles in legend order. The intermediate blue is shifted
-/// toward indigo and kept pale so other members' pins stay the strongest
-/// blue. Expert and freeride share one colour, hence one row.
+/// Difficulty styles in legend order. Hues follow Madarao's official
+/// piste map (decided 2026-12-10): green = beginner, red = intermediate,
+/// black = advanced, purple = ungroomed (非圧雪), which the expert row
+/// uses. Expert and freeride share one colour, hence one row.
 const List<DifficultyStyle> kLegendDifficulties = [
   DifficultyStyle(
     difficulties: ['easy'],
@@ -44,19 +45,19 @@ const List<DifficultyStyle> kLegendDifficulties = [
   DifficultyStyle(
     difficulties: ['intermediate'],
     label: '中級',
-    base: Color(0xFF5C7CFA),
+    base: Color(0xFFE53935),
     alpha: 0.20,
   ),
   DifficultyStyle(
     difficulties: ['advanced'],
     label: '上級',
-    base: Color(0xFFE53935),
+    base: Color(0xFF212121),
     alpha: 0.18,
   ),
   DifficultyStyle(
     difficulties: ['expert', 'freeride'],
     label: '最上級・非圧雪',
-    base: Color(0xFF37474F),
+    base: Color(0xFF6A1B9A),
     alpha: 0.22,
   ),
 ];

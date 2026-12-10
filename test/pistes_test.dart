@@ -227,12 +227,26 @@ void main() {
       expect(LiftLine.coreColor.a, 1.0);
     });
 
-    test('core is darker than every piste base colour', () {
+    // Advanced pistes share the lift's near-black hue (#212121), so the
+    // lift stands out by opacity: an opaque core over translucent fills,
+    // and never lighter than any piste base colour. The old #424242 line
+    // fails both this and 'core is opaque'.
+    test('core is opaque while every piste fill is translucent', () {
+      for (final style in kLegendDifficulties) {
+        expect(
+          style.fill.a,
+          lessThan(LiftLine.coreColor.a),
+          reason: style.label,
+        );
+      }
+    });
+
+    test('core is no lighter than any piste base colour', () {
       final core = LiftLine.coreColor.computeLuminance();
       for (final style in kLegendDifficulties) {
         expect(
           core,
-          lessThan(style.base.computeLuminance()),
+          lessThanOrEqualTo(style.base.computeLuminance()),
           reason: style.label,
         );
       }
