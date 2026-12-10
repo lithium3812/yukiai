@@ -220,6 +220,62 @@ void main() {
     });
   });
 
+  group('LiftLine helpers', () {
+    LiftLine lift(String? name, [List<LatLng>? points]) => LiftLine(
+      name: name,
+      points: points ?? const [LatLng(36.0, 138.0), LatLng(36.1, 138.1)],
+    );
+
+    test('label normalises names', () {
+      expect(lift('No. 2').label, 'No.2');
+      expect(lift('No.  2').label, 'No.2');
+      expect(lift('  No.1 ').label, 'No.1');
+      expect(lift('第5クワッド').label, '第5クワッド');
+      expect(lift('Super Quad').label, 'Super Quad');
+      expect(lift(null).label, isNull);
+      expect(lift('').label, isNull);
+      expect(lift('   ').label, isNull);
+    });
+
+    test('bottom and top are the first and last vertices', () {
+      const points = [
+        LatLng(36.0, 138.0),
+        LatLng(36.01, 138.0),
+        LatLng(36.02, 138.01),
+      ];
+      final l = lift('x', points);
+      expect(l.bottom, points.first);
+      expect(l.top, points.last);
+    });
+
+    test('midpoint is at half the length, not the middle vertex', () {
+      const distance = Distance();
+      // L-shape: short leg east (~90 m), long leg north (~333 m).
+      const a = LatLng(36.0, 138.0);
+      const b = LatLng(36.0, 138.001);
+      const c = LatLng(36.003, 138.001);
+      final ab = distance.as(LengthUnit.Meter, a, b);
+      final bc = distance.as(LengthUnit.Meter, b, c);
+      expect(bc, greaterThan(ab * 2));
+      final half = (ab + bc) / 2;
+
+      final mid = lift('x', const [a, b, c]).midpoint;
+      expect(mid, isNot(b));
+      // On the long (north) leg ...
+      expect(mid.longitude, closeTo(138.001, 1e-9));
+      expect(mid.latitude, greaterThan(b.latitude));
+      expect(mid.latitude, lessThan(c.latitude));
+      // ... at the right distance along the line.
+      expect(distance.as(LengthUnit.Meter, b, mid), closeTo(half - ab, 0.5));
+      expect(distance.as(LengthUnit.Meter, mid, c), closeTo(half, 0.5));
+    });
+
+    test('midpoint of a zero-length line is its first point', () {
+      const p = LatLng(36.0, 138.0);
+      expect(lift('x', const [p, p]).midpoint, p);
+    });
+  });
+
   group('bundled Madarao asset', () {
     late ResortOverlay overlay;
     late Map<String, dynamic> raw;
@@ -242,6 +298,15 @@ void main() {
       for (final lift in overlay.lifts) {
         expect(lift.points.length, greaterThanOrEqualTo(2));
       }
+    });
+
+    test('every lift has a label and labels are unique', () {
+      // Pins today's data (14/14 named). If a regeneration brings unnamed
+      // lifts, relax this deliberately (plan step 3e).
+      final labels = [for (final lift in overlay.lifts) lift.label];
+      expect(labels, everyElement(isNotNull));
+      expect(labels.toSet(), hasLength(labels.length));
+      expect(labels, contains('No.2'));
     });
 
     test('everything lies inside the ADR-009 camera bounds', () {

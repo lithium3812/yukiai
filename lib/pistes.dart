@@ -112,6 +112,53 @@ class LiftLine {
   final String? name;
   final List<LatLng> points;
 
+  static final RegExp _noPrefix = RegExp(r'^No\.\s+');
+
+  /// Label text: [name] trimmed, with a leading `No. ` collapsed to
+  /// `No.` (OSM has `No. 2` next to `No.1`). Null if the name is absent
+  /// or empty. Names are otherwise kept as OSM has them.
+  String? get label {
+    final trimmed = name?.trim();
+    if (trimmed == null || trimmed.isEmpty) return null;
+    return trimmed.replaceFirst(_noPrefix, 'No.');
+  }
+
+  /// Bottom station. Relies on the OSM convention that aerialway ways
+  /// point uphill (checked against station tags for the bundled asset).
+  LatLng get bottom => points.first;
+
+  /// Top station. See [bottom] for the direction convention.
+  LatLng get top => points.last;
+
+  /// The point at half the polyline's length (not the middle vertex;
+  /// OSM vertices are unevenly spaced). Within a segment the point is
+  /// interpolated linearly in lat/lng, which is exact enough for
+  /// lift-length segments.
+  LatLng get midpoint {
+    const distance = Distance();
+    final lengths = [
+      for (var i = 1; i < points.length; i++)
+        distance.as(LengthUnit.Meter, points[i - 1], points[i]),
+    ];
+    final total = lengths.fold<double>(0, (sum, l) => sum + l);
+    if (total == 0) return points.first;
+    var remaining = total / 2;
+    for (var i = 0; i < lengths.length; i++) {
+      final length = lengths[i];
+      if (remaining <= length && length > 0) {
+        final t = remaining / length;
+        final a = points[i];
+        final b = points[i + 1];
+        return LatLng(
+          a.latitude + (b.latitude - a.latitude) * t,
+          a.longitude + (b.longitude - a.longitude) * t,
+        );
+      }
+      remaining -= length;
+    }
+    return points.last; // floating-point leftovers
+  }
+
   static const Color color = Color(0x8C424242); // #424242 at 0.55
   static const double strokeWidth = 1.2;
 }
