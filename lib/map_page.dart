@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'api.dart';
 import 'freshness.dart';
 import 'hatch.dart';
+import 'lift_direction.dart';
 import 'lift_labels.dart';
 import 'map_legend.dart';
 import 'map_style_tuning.dart';
@@ -890,9 +891,12 @@ class _GroupMapPageState extends State<GroupMapPage>
                   ],
                 ),
               // Lifts: all white casings first, then all dark cores, so a
-              // casing never covers another lift's core; then station
-              // dots. No hit handling (as for the polygons), so long-press
-              // for the meeting pin still works on lifts.
+              // casing never covers another lift's core; then bottom-
+              // station dots, then top-station arrowheads (above the dots,
+              // so at transfer stations the arrival arrow points into the
+              // next lift's boarding dot). No hit handling (as for the
+              // polygons), so long-press for the meeting pin still works
+              // on lifts.
               if (_overlay.lifts.isNotEmpty)
                 PolylineLayer(
                   polylines: [
@@ -913,7 +917,7 @@ class _GroupMapPageState extends State<GroupMapPage>
               if (_overlay.lifts.isNotEmpty)
                 CircleLayer(
                   circles: [
-                    for (final station in liftStationPoints(_overlay))
+                    for (final station in liftBottomStationPoints(_overlay))
                       CircleMarker(
                         point: station,
                         radius: LiftLine.stationRadius,
@@ -923,6 +927,8 @@ class _GroupMapPageState extends State<GroupMapPage>
                       ),
                   ],
                 ),
+              if (_overlay.lifts.isNotEmpty)
+                LiftDirectionLayer.arrowheads(lifts: _overlay.lifts),
               // Lift names: zoom-gated and overlap-free; below the pins
               // and ignoring pointers (see lib/lift_labels.dart).
               if (_overlay.lifts.isNotEmpty)

@@ -196,7 +196,9 @@ class LiftLine {
   /// Station dot radius in logical pixels (not metres).
   static const double stationRadius = 4.0;
 
-  /// Station dot fill. Top and bottom stations use the same symbol.
+  /// Bottom-station dot fill. Only the bottom (boarding) station gets a
+  /// dot; the top station is drawn as an arrowhead pointing uphill
+  /// (lib/lift_direction.dart).
   static const Color stationColor = coreColor;
 
   /// Station dot border colour and width.
@@ -204,10 +206,11 @@ class LiftLine {
   static const double stationBorderWidth = 1.5;
 }
 
-/// Station dot positions: both endpoints ([LiftLine.bottom] and
-/// [LiftLine.top]) of every lift, in lift order.
-List<LatLng> liftStationPoints(ResortOverlay overlay) => [
-  for (final lift in overlay.lifts) ...[lift.bottom, lift.top],
+/// Station dot positions: the bottom station ([LiftLine.bottom]) of
+/// every lift, in lift order. The top station gets an arrowhead instead
+/// (LiftDirectionLayer in lib/lift_direction.dart).
+List<LatLng> liftBottomStationPoints(ResortOverlay overlay) => [
+  for (final lift in overlay.lifts) lift.bottom,
 ];
 
 /// Parsed resort overlay: piste areas (in draw order) and lifts.

@@ -259,8 +259,8 @@ void main() {
     });
   });
 
-  group('liftStationPoints', () {
-    test('returns bottom then top for each lift, in lift order', () {
+  group('liftBottomStationPoints', () {
+    test('returns only the bottom station of each lift, in lift order', () {
       const a = [
         LatLng(36.0, 138.0),
         LatLng(36.05, 138.05),
@@ -274,8 +274,8 @@ void main() {
           LiftLine(name: 'b', points: b),
         ],
       );
-      expect(liftStationPoints(overlay), [a.first, a.last, b.first, b.last]);
-      expect(liftStationPoints(ResortOverlay.empty), isEmpty);
+      expect(liftBottomStationPoints(overlay), [a.first, b.first]);
+      expect(liftBottomStationPoints(ResortOverlay.empty), isEmpty);
     });
   });
 
@@ -379,12 +379,47 @@ void main() {
       expect(labels, contains('No.2'));
     });
 
-    test('liftStationPoints gives exactly two stations per lift', () {
-      final stations = liftStationPoints(overlay);
-      expect(stations, hasLength(2 * overlay.lifts.length));
+    test('liftBottomStationPoints gives exactly one station per lift', () {
+      final stations = liftBottomStationPoints(overlay);
+      expect(stations, hasLength(overlay.lifts.length));
       for (var i = 0; i < overlay.lifts.length; i++) {
-        expect(stations[2 * i], overlay.lifts[i].points.first);
-        expect(stations[2 * i + 1], overlay.lifts[i].points.last);
+        expect(stations[i], overlay.lifts[i].points.first);
+      }
+    });
+
+    test('bottom/top match the OSM station tags for spot-check lifts', () {
+      // Lift direction plan §1.3: these three lifts carry
+      // aerialway:station=bottom/top tags at both ends, and the DEM
+      // rises bottom -> top on each (§1.2). If a regeneration flips a
+      // lift, its boarding dot and arrowhead would swap ends; this pins
+      // them until the generator bakes in elevation (plan step D5).
+      const expected = {
+        'No. 2': (
+          bottom: LatLng(36.85094, 138.28347),
+          top: LatLng(36.84633, 138.28003),
+        ),
+        'Super Quad': (
+          bottom: LatLng(36.85041, 138.28478),
+          top: LatLng(36.84343, 138.27873),
+        ),
+        'No.13': (
+          bottom: LatLng(36.84622, 138.27488),
+          top: LatLng(36.84133, 138.27531),
+        ),
+      };
+      const distance = Distance();
+      for (final MapEntry(key: name, value: ends) in expected.entries) {
+        final lift = overlay.lifts.singleWhere((l) => l.name == name);
+        expect(
+          distance.as(LengthUnit.Meter, lift.bottom, ends.bottom),
+          lessThan(2),
+          reason: '$name bottom',
+        );
+        expect(
+          distance.as(LengthUnit.Meter, lift.top, ends.top),
+          lessThan(2),
+          reason: '$name top',
+        );
       }
     });
 

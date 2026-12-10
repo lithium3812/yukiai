@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
-import 'package:latlong2/latlong.dart';
+import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart' hide Path;
 import 'package:material_ui/material_ui.dart';
 
 import 'pistes.dart';
@@ -9,8 +11,9 @@ import 'pistes.dart';
 // An arrowhead at the top station replaces the top dot, and from
 // kLiftChevronMinZoom open chevrons along the line point uphill.
 // Everything here is pure: screen-space helpers work on [Offset]s in
-// the map's non-rotated pixel space, so the rendering layer (a later
-// step) can call them per frame and tests need no map.
+// the map's non-rotated pixel space, so the rendering layer
+// ([LiftDirectionLayer], at the end of this file) can call them per
+// frame and tests need no map.
 //
 // Angle convention for every helper: radians in screen space,
 // atan2(dy, dx) with y pointing down. 0 = east (right), pi/2 = south
@@ -249,4 +252,118 @@ List<ChevronPlacement> chevronPlacements(
     );
   }
   return result;
+}
+
+/// The arrowhead from [arrowheadVertices] as a closed [Path].
+Path arrowheadPath(
+  Offset tip,
+  double angle, {
+  double length = kLiftArrowLength,
+  double base = kLiftArrowBaseWidth,
+}) {
+  final v = arrowheadVertices(tip, angle, length: length, base: base);
+  return Path()
+    ..moveTo(v[0].dx, v[0].dy)
+    ..lineTo(v[1].dx, v[1].dy)
+    ..lineTo(v[2].dx, v[2].dy)
+    ..close();
+}
+
+// --- Rendering layer (plan §2.1, §2.2, §2.4, §2.6) ---
+
+/// One lift's arrowhead, independent of the camera: the tip on the top
+/// station and the screen-space angle from [liftArrowBearing].
+class LiftArrowhead {
+  const LiftArrowhead({required this.tip, required this.angle});
+
+  final LatLng tip;
+  final double angle;
+}
+
+/// Arrowheads for [lifts], in lift order. Lifts whose bearing is
+/// undefined (fewer than two points, zero length) get none.
+List<LiftArrowhead> liftArrowheads(List<LiftLine> lifts) => [
+  for (final lift in lifts)
+    if (liftArrowBearing(lift.points) case final angle?)
+      LiftArrowhead(tip: lift.top, angle: angle),
+];
+
+/// Lift direction symbols, painted in screen space so their size is
+/// fixed in pixels at every zoom. Placed in `FlutterMap.children`; the
+/// [MobileLayerTransformer] applies the map rotation, so the symbols
+/// turn with the map.
+///
+/// [LiftDirectionLayer.arrowheads] draws an arrowhead at each lift's
+/// top station (tip on the top vertex), above the bottom-station dots
+/// (plan §2.4). Wrapped in [IgnorePointer] and the painter never hits,
+/// so long-press for the meeting pin works on top of an arrowhead.
+class LiftDirectionLayer extends StatelessWidget {
+  const LiftDirectionLayer.arrowheads({super.key, required this.lifts});
+
+  final List<LiftLine> lifts;
+
+  // Bearings are computed once per lift list.
+  static final Expando<List<LiftArrowhead>> _arrowheads = Expando();
+
+  @override
+  Widget build(BuildContext context) {
+    final camera = MapCamera.of(context);
+    final arrowheads = _arrowheads[lifts] ??= liftArrowheads(lifts);
+    return IgnorePointer(
+      child: MobileLayerTransformer(
+        child: CustomPaint(
+          painter: LiftArrowheadPainter(
+            tips: [
+              for (final a in arrowheads) camera.getOffsetFromOrigin(a.tip),
+            ],
+            angles: [for (final a in arrowheads) a.angle],
+          ),
+          size: camera.size,
+        ),
+      ),
+    );
+  }
+}
+
+/// Paints arrowheads at projected [tips] pointing along [angles]: all
+/// white casings first, then all dark fills, so a casing never covers a
+/// neighbouring arrowhead's fill.
+class LiftArrowheadPainter extends CustomPainter {
+  LiftArrowheadPainter({required this.tips, required this.angles})
+    : assert(tips.length == angles.length);
+
+  final List<Offset> tips;
+  final List<double> angles;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paths = [
+      for (var i = 0; i < tips.length; i++) arrowheadPath(tips[i], angles[i]),
+    ];
+    final casing = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = kLiftArrowCasingWidth
+      ..strokeJoin = StrokeJoin.round
+      ..color = kLiftArrowCasingColor
+      ..isAntiAlias = true;
+    for (final path in paths) {
+      canvas.drawPath(path, casing);
+    }
+    final fill = Paint()
+      ..style = PaintingStyle.fill
+      ..color = kLiftArrowColor
+      ..isAntiAlias = true;
+    for (final path in paths) {
+      canvas.drawPath(path, fill);
+    }
+  }
+
+  /// Never hit, so the layer cannot take part in gesture hit testing.
+  @override
+  bool? hitTest(Offset position) => false;
+
+  @override
+  bool shouldRepaint(LiftArrowheadPainter oldDelegate) =>
+      !listEquals(tips, oldDelegate.tips) ||
+      !listEquals(angles, oldDelegate.angles);
 }

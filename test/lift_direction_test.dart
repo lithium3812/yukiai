@@ -1,7 +1,8 @@
 import 'dart:math' as math;
 
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:latlong2/latlong.dart';
+import 'package:latlong2/latlong.dart' hide Path;
 import 'package:material_ui/material_ui.dart';
 import 'package:yukiai/lift_direction.dart';
 import 'package:yukiai/pistes.dart';
@@ -337,6 +338,128 @@ void main() {
       expect(kLiftChevronSpacing, 72);
       expect(kLiftChevronBottomInset, 24);
       expect(kLiftChevronTopInset, 24);
+    });
+  });
+
+  group('arrowheadPath', () {
+    test('is the closed triangle from arrowheadVertices', () {
+      const tip = Offset(50, 50);
+      final path = arrowheadPath(tip, -math.pi / 2); // pointing up
+      final bounds = path.getBounds();
+      expect(bounds.top, closeTo(tip.dy, 1e-6));
+      expect(bounds.bottom, closeTo(tip.dy + kLiftArrowLength, 1e-6));
+      expect(bounds.width, closeTo(kLiftArrowBaseWidth, 1e-6));
+      expect(
+        path.contains(tip + const Offset(0, kLiftArrowLength / 2)),
+        isTrue,
+      );
+      expect(path.contains(tip - const Offset(0, 1)), isFalse);
+    });
+  });
+
+  group('liftArrowheads', () {
+    test('tip on the top station, angle from liftArrowBearing', () {
+      final lift = LiftLine(name: 'a', points: [_ll(0, 0), _ll(300, 300)]);
+      final arrows = liftArrowheads([lift]);
+      expect(arrows, hasLength(1));
+      expect(arrows.single.tip, lift.top);
+      expect(arrows.single.angle, liftArrowBearing(lift.points));
+      expect(_angleDiff(arrows.single.angle, -math.pi / 4), closeTo(0, 1e-4));
+    });
+
+    test('skips lifts without a defined bearing', () {
+      final p = _ll(0, 0);
+      final arrows = liftArrowheads([
+        LiftLine(name: 'zero', points: [p, p]),
+        LiftLine(name: 'ok', points: [_ll(0, 0), _ll(0, 100)]),
+      ]);
+      expect(arrows, hasLength(1));
+      expect(arrows.single.tip, _ll(0, 100));
+    });
+  });
+
+  group('LiftArrowheadPainter', () {
+    test('never hits and repaints only when geometry changes', () {
+      final painter = LiftArrowheadPainter(
+        tips: const [Offset(10, 10)],
+        angles: const [0],
+      );
+      expect(painter.hitTest(const Offset(10, 10)), isFalse);
+      expect(painter.hitTest(const Offset(5, 10)), isFalse);
+      expect(
+        painter.shouldRepaint(
+          LiftArrowheadPainter(tips: const [Offset(10, 10)], angles: const [0]),
+        ),
+        isFalse,
+      );
+      expect(
+        painter.shouldRepaint(
+          LiftArrowheadPainter(tips: const [Offset(11, 10)], angles: const [0]),
+        ),
+        isTrue,
+      );
+    });
+  });
+
+  group('LiftDirectionLayer.arrowheads', () {
+    // A lift running north whose top station is the map centre.
+    final lift = LiftLine(name: 'a', points: [_ll(0, -400), _ll(0, 0)]);
+
+    Widget map({void Function(TapPosition, LatLng)? onLongPress}) =>
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Center(
+            child: SizedBox(
+              width: 400,
+              height: 400,
+              child: FlutterMap(
+                options: MapOptions(
+                  initialCenter: lift.top,
+                  initialZoom: 15,
+                  onLongPress: onLongPress,
+                ),
+                children: [
+                  LiftDirectionLayer.arrowheads(lifts: [lift]),
+                ],
+              ),
+            ),
+          ),
+        );
+
+    LiftArrowheadPainter painterOf(WidgetTester tester) => tester
+        .widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((c) => c.painter)
+        .whereType<LiftArrowheadPainter>()
+        .single;
+
+    testWidgets('puts the tip on the projected top station, pointing up', (
+      tester,
+    ) async {
+      await tester.pumpWidget(map());
+      final painter = painterOf(tester);
+      expect(painter.tips, hasLength(1));
+      _expectOffset(painter.tips.single, const Offset(200, 200), tol: 1e-6);
+      expect(_angleDiff(painter.angles.single, -math.pi / 2), closeTo(0, 1e-6));
+    });
+
+    testWidgets('ignores pointers: long-press on the arrowhead still '
+        'reaches the map', (tester) async {
+      LatLng? pressed;
+      await tester.pumpWidget(map(onLongPress: (_, p) => pressed = p));
+      expect(
+        find.ancestor(
+          of: find.byWidgetPredicate(
+            (w) => w is CustomPaint && w.painter is LiftArrowheadPainter,
+          ),
+          matching: find.byType(IgnorePointer),
+        ),
+        findsWidgets,
+      );
+      // Inside the arrowhead: 5 px below the tip (map centre).
+      final centre = tester.getCenter(find.byType(FlutterMap));
+      await tester.longPressAt(centre + const Offset(0, 5));
+      await tester.pumpAndSettle();
+      expect(pressed, isNotNull);
     });
   });
 }
