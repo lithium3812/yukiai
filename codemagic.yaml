@@ -66,13 +66,17 @@ workflows:
     publishing:
       app_store_connect:
         auth: integration
-        # Internal TestFlight only. submit_to_testflight submits the build to
-        # TestFlight beta review, i.e. external testing, which needs Beta App
-        # Information this app does not have. Keep it false; beta_groups adds
-        # the processed build to the internal group instead.
+        # Internal TestFlight only; Codemagic just uploads the build.
+        # - No beta review submission: submit_to_testflight submits the build
+        #   to TestFlight beta review, which is only needed for external
+        #   testing (unused). When external testing starts, fill in the
+        #   TestFlight test information in App Store Connect and set
+        #   submit_to_testflight back to true.
+        # - No beta_groups: Apple does not allow assigning builds to internal
+        #   groups via the API ("Cannot add internal group to a build"). The
+        #   internal group 自分 receives builds through automatic distribution
+        #   configured in App Store Connect.
         submit_to_testflight: false
-        beta_groups:
-          - 自分
 
   # Compile-only check that needs no Apple Developer account, no signing and
   # no App Store Connect integration. Proves the iOS native build (Xcode +
