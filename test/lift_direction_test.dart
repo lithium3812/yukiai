@@ -45,6 +45,18 @@ double _arcLength(List<Offset> pts, Offset p) {
   fail('$p is not on the polyline');
 }
 
+/// Records drawPath calls; any other canvas call fails the test.
+class _PathRecordingCanvas implements Canvas {
+  final calls = <(Path, Paint)>[];
+
+  @override
+  void drawPath(Path path, Paint paint) => calls.add((path, paint));
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      fail('unexpected canvas call: ${invocation.memberName}');
+}
+
 void main() {
   group('arrowheadVertices', () {
     for (final (label, deg) in [('0°', 0.0), ('90°', 90.0), ('225°', 225.0)]) {
@@ -458,6 +470,230 @@ void main() {
       // Inside the arrowhead: 5 px below the tip (map centre).
       final centre = tester.getCenter(find.byType(FlutterMap));
       await tester.longPressAt(centre + const Offset(0, 5));
+      await tester.pumpAndSettle();
+      expect(pressed, isNotNull);
+    });
+  });
+
+  group('chevronPath', () {
+    test('is the open chevron from chevronVertices', () {
+      const centre = Offset(50, 50);
+      final v = chevronVertices(centre, -math.pi / 2);
+      final metrics = chevronPath(
+        centre,
+        -math.pi / 2,
+      ).computeMetrics().toList();
+      // One open contour of two arms.
+      expect(metrics, hasLength(1));
+      final m = metrics.single;
+      expect(m.isClosed, isFalse);
+      expect(
+        m.length,
+        closeTo((v[1] - v[0]).distance + (v[2] - v[1]).distance, 1e-6),
+      );
+      _expectOffset(m.getTangentForOffset(0)!.position, v[0], tol: 1e-6);
+      _expectOffset(m.getTangentForOffset(m.length)!.position, v[2], tol: 1e-6);
+    });
+  });
+
+  group('LiftChevronPainter', () {
+    test('paints one white casing pass, then one dark pass on top', () {
+      final painter = LiftChevronPainter(
+        centres: const [Offset(20, 20), Offset(20, 92)],
+        angles: const [-math.pi / 2, -math.pi / 2],
+      );
+      final canvas = _PathRecordingCanvas();
+      painter.paint(canvas, const Size(100, 100));
+      expect(canvas.calls, hasLength(2));
+      final (casingPath, casing) = canvas.calls[0];
+      final (darkPath, dark) = canvas.calls[1];
+      expect(casing.style, PaintingStyle.stroke);
+      expect(casing.color.toARGB32(), kLiftChevronCasingColor.toARGB32());
+      expect(casing.strokeWidth, closeTo(kLiftChevronCasingWidth, 1e-6));
+      expect(dark.style, PaintingStyle.stroke);
+      expect(dark.color.toARGB32(), kLiftChevronColor.toARGB32());
+      expect(dark.strokeWidth, closeTo(kLiftChevronStrokeWidth, 1e-6));
+      for (final p in [casing, dark]) {
+        expect(p.strokeCap, StrokeCap.round);
+        expect(p.strokeJoin, StrokeJoin.round);
+      }
+      // Both passes stroke the same path: one open chevron per centre.
+      expect(identical(casingPath, darkPath), isTrue);
+      final contours = casingPath.computeMetrics().toList();
+      expect(contours, hasLength(2));
+      expect(contours.every((m) => !m.isClosed), isTrue);
+      final bounds = casingPath.getBounds();
+      expect(bounds.center.dx, closeTo(20, 1e-6));
+      expect(bounds.top, closeTo(20 - kLiftChevronDepth / 2, 1e-4));
+      expect(bounds.bottom, closeTo(92 + kLiftChevronDepth / 2, 1e-4));
+    });
+
+    test('paints nothing without chevrons', () {
+      final painter = LiftChevronPainter(centres: const [], angles: const []);
+      expect(
+        (Canvas c) => painter.paint(c, const Size(100, 100)),
+        paintsNothing,
+      );
+    });
+
+    test('never hits and repaints only when geometry changes', () {
+      final painter = LiftChevronPainter(
+        centres: const [Offset(10, 10)],
+        angles: const [0],
+      );
+      expect(painter.hitTest(const Offset(10, 10)), isFalse);
+      expect(painter.hitTest(const Offset(11, 10)), isFalse);
+      expect(
+        painter.shouldRepaint(
+          LiftChevronPainter(
+            centres: const [Offset(10, 10)],
+            angles: const [0],
+          ),
+        ),
+        isFalse,
+      );
+      expect(
+        painter.shouldRepaint(
+          LiftChevronPainter(
+            centres: const [Offset(10, 11)],
+            angles: const [0],
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        painter.shouldRepaint(
+          LiftChevronPainter(
+            centres: const [Offset(10, 10)],
+            angles: const [1],
+          ),
+        ),
+        isTrue,
+      );
+    });
+  });
+
+  group('LiftDirectionLayer.chevrons', () {
+    // A 1600 m lift running north whose midpoint is the map centre. At
+    // z15 (~3.8 m/px here) it is ~419 px long, so both ends are off the
+    // 400 px map: the case chevrons exist for.
+    final lift = LiftLine(name: 'a', points: [_ll(0, -800), _ll(0, 800)]);
+    final centre = _ll(0, 0);
+
+    Widget map(
+      MapController controller, {
+      double zoom = 14,
+      void Function(TapPosition, LatLng)? onLongPress,
+    }) => Directionality(
+      textDirection: TextDirection.ltr,
+      child: Center(
+        child: SizedBox(
+          width: 400,
+          height: 400,
+          child: FlutterMap(
+            mapController: controller,
+            options: MapOptions(
+              initialCenter: centre,
+              initialZoom: zoom,
+              onLongPress: onLongPress,
+            ),
+            children: [
+              LiftDirectionLayer.chevrons(lifts: [lift]),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    Iterable<LiftChevronPainter> painters(WidgetTester tester) => tester
+        .widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((c) => c.painter)
+        .whereType<LiftChevronPainter>();
+
+    testWidgets('zoom gate: nothing at z14, uphill chevrons from z15', (
+      tester,
+    ) async {
+      final controller = MapController();
+      await tester.pumpWidget(map(controller));
+      expect(painters(tester), isEmpty);
+
+      controller.move(centre, 14.99);
+      await tester.pump();
+      expect(painters(tester), isEmpty);
+
+      for (final zoom in [15.0, 16.0, 17.0]) {
+        controller.move(centre, zoom);
+        await tester.pump();
+        final painter = painters(tester).single;
+        expect(painter.centres, isNotEmpty, reason: 'z$zoom');
+        for (var i = 0; i < painter.centres.length; i++) {
+          // On the line, pointing up (north = uphill for this lift).
+          expect(painter.centres[i].dx, closeTo(200, 1e-6), reason: 'z$zoom');
+          expect(
+            _angleDiff(painter.angles[i], -math.pi / 2),
+            closeTo(0, 1e-6),
+            reason: 'z$zoom',
+          );
+          // Culled to the viewport (plus margin).
+          expect(
+            painter.centres[i].dy,
+            inInclusiveRange(
+              -kLiftChevronCullMargin,
+              400 + kLiftChevronCullMargin,
+            ),
+          );
+        }
+        // Symmetric about the midpoint (map centre), one spacing apart,
+        // with a one-spacing gap at the midpoint.
+        final ys = [for (final c in painter.centres) c.dy]..sort();
+        for (var i = 1; i < ys.length; i++) {
+          final gap = ys[i] - ys[i - 1];
+          expect(gap, closeTo(kLiftChevronSpacing, 0.5), reason: 'z$zoom');
+        }
+        for (var i = 0; i < ys.length; i++) {
+          expect(
+            ys[i] - 200,
+            closeTo(200 - ys[ys.length - 1 - i], 0.5),
+            reason: 'z$zoom',
+          );
+        }
+        expect(
+          ys.every((y) => (y - 200).abs() >= kLiftChevronSpacing / 2 - 0.5),
+          isTrue,
+        );
+      }
+
+      // z15: ~419 px line → midpoint ± 36, 108, 180 px.
+      controller.move(centre, 15);
+      await tester.pump();
+      expect(painters(tester).single.centres, hasLength(6));
+
+      // And back below the gate.
+      controller.move(centre, 14.5);
+      await tester.pump();
+      expect(painters(tester), isEmpty);
+    });
+
+    testWidgets('ignores pointers: long-press on a chevron still reaches '
+        'the map', (tester) async {
+      LatLng? pressed;
+      final controller = MapController();
+      await tester.pumpWidget(
+        map(controller, zoom: 15, onLongPress: (_, p) => pressed = p),
+      );
+      final painter = painters(tester).single;
+      expect(
+        find.ancestor(
+          of: find.byWidgetPredicate(
+            (w) => w is CustomPaint && w.painter is LiftChevronPainter,
+          ),
+          matching: find.byType(IgnorePointer),
+        ),
+        findsWidgets,
+      );
+      // No rotation, so layer pixels are map pixels.
+      final topLeft = tester.getTopLeft(find.byType(FlutterMap));
+      await tester.longPressAt(topLeft + painter.centres.first);
       await tester.pumpAndSettle();
       expect(pressed, isNotNull);
     });

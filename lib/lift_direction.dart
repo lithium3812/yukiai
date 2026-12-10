@@ -269,7 +269,7 @@ Path arrowheadPath(
     ..close();
 }
 
-// --- Rendering layer (plan §2.1, §2.2, §2.4, §2.6) ---
+// --- Rendering layer (plan §2.1, §2.2, §2.3, §2.4, §2.6) ---
 
 /// One lift's arrowhead, independent of the camera: the tip on the top
 /// station and the screen-space angle from [liftArrowBearing].
@@ -288,19 +288,41 @@ List<LiftArrowhead> liftArrowheads(List<LiftLine> lifts) => [
       LiftArrowhead(tip: lift.top, angle: angle),
 ];
 
+/// Chevron path from [chevronVertices]: an open "〉" to be stroked.
+Path chevronPath(Offset centre, double angle) {
+  final v = chevronVertices(centre, angle);
+  return Path()
+    ..moveTo(v[0].dx, v[0].dy)
+    ..lineTo(v[1].dx, v[1].dy)
+    ..lineTo(v[2].dx, v[2].dy);
+}
+
+enum _LiftDirectionMode { chevrons, arrowheads }
+
 /// Lift direction symbols, painted in screen space so their size is
 /// fixed in pixels at every zoom. Placed in `FlutterMap.children`; the
 /// [MobileLayerTransformer] applies the map rotation, so the symbols
 /// turn with the map.
 ///
-/// [LiftDirectionLayer.arrowheads] draws an arrowhead at each lift's
-/// top station (tip on the top vertex), above the bottom-station dots
-/// (plan §2.4). Wrapped in [IgnorePointer] and the painter never hits,
-/// so long-press for the meeting pin works on top of an arrowhead.
+/// - [LiftDirectionLayer.chevrons] draws uphill chevrons along each
+///   lift from [kLiftChevronMinZoom] (plan §2.3). It sits between the
+///   lift cores and the bottom-station dots (plan §2.4). Below the zoom
+///   gate it builds nothing.
+/// - [LiftDirectionLayer.arrowheads] draws an arrowhead at each lift's
+///   top station (tip on the top vertex), above the bottom-station
+///   dots (plan §2.4).
+///
+/// Both are wrapped in [IgnorePointer] and their painters never hit, so
+/// long-press for the meeting pin works on top of them (plan §2.6).
 class LiftDirectionLayer extends StatelessWidget {
-  const LiftDirectionLayer.arrowheads({super.key, required this.lifts});
+  const LiftDirectionLayer.chevrons({super.key, required this.lifts})
+    : _mode = _LiftDirectionMode.chevrons;
+
+  const LiftDirectionLayer.arrowheads({super.key, required this.lifts})
+    : _mode = _LiftDirectionMode.arrowheads;
 
   final List<LiftLine> lifts;
+  final _LiftDirectionMode _mode;
 
   // Bearings are computed once per lift list.
   static final Expando<List<LiftArrowhead>> _arrowheads = Expando();
@@ -308,21 +330,78 @@ class LiftDirectionLayer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final camera = MapCamera.of(context);
-    final arrowheads = _arrowheads[lifts] ??= liftArrowheads(lifts);
+    final CustomPainter painter;
+    switch (_mode) {
+      case _LiftDirectionMode.chevrons:
+        if (!liftChevronsVisible(camera.zoom)) return const SizedBox.shrink();
+        // camera.size is the bounding box of the rotated viewport and
+        // the projection origin is its top-left, so this rect covers
+        // everything visible at any rotation.
+        final viewport = Offset.zero & camera.size;
+        final placements = [
+          for (final lift in lifts)
+            ...chevronPlacements([
+              for (final p in lift.points) camera.getOffsetFromOrigin(p),
+            ], viewport: viewport),
+        ];
+        painter = LiftChevronPainter(
+          centres: [for (final c in placements) c.centre],
+          angles: [for (final c in placements) c.angle],
+        );
+      case _LiftDirectionMode.arrowheads:
+        final arrowheads = _arrowheads[lifts] ??= liftArrowheads(lifts);
+        painter = LiftArrowheadPainter(
+          tips: [for (final a in arrowheads) camera.getOffsetFromOrigin(a.tip)],
+          angles: [for (final a in arrowheads) a.angle],
+        );
+    }
     return IgnorePointer(
       child: MobileLayerTransformer(
-        child: CustomPaint(
-          painter: LiftArrowheadPainter(
-            tips: [
-              for (final a in arrowheads) camera.getOffsetFromOrigin(a.tip),
-            ],
-            angles: [for (final a in arrowheads) a.angle],
-          ),
-          size: camera.size,
-        ),
+        child: CustomPaint(painter: painter, size: camera.size),
       ),
     );
   }
+}
+
+/// Paints open chevrons at projected [centres] pointing along [angles]:
+/// one white casing pass for all of them, then one dark pass, so a
+/// casing never covers a neighbouring chevron's dark stroke.
+class LiftChevronPainter extends CustomPainter {
+  LiftChevronPainter({required this.centres, required this.angles})
+    : assert(centres.length == angles.length);
+
+  final List<Offset> centres;
+  final List<double> angles;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (centres.isEmpty) return;
+    final path = Path();
+    for (var i = 0; i < centres.length; i++) {
+      path.addPath(chevronPath(centres[i], angles[i]), Offset.zero);
+    }
+    Paint stroke(double width, Color color) => Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = width
+      ..color = color
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..isAntiAlias = true;
+    canvas.drawPath(
+      path,
+      stroke(kLiftChevronCasingWidth, kLiftChevronCasingColor),
+    );
+    canvas.drawPath(path, stroke(kLiftChevronStrokeWidth, kLiftChevronColor));
+  }
+
+  /// Never hit, so the layer cannot take part in gesture hit testing.
+  @override
+  bool? hitTest(Offset position) => false;
+
+  @override
+  bool shouldRepaint(LiftChevronPainter oldDelegate) =>
+      !listEquals(centres, oldDelegate.centres) ||
+      !listEquals(angles, oldDelegate.angles);
 }
 
 /// Paints arrowheads at projected [tips] pointing along [angles]: all
