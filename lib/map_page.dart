@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
 import 'freshness.dart';
+import 'lift_labels.dart';
 import 'map_legend.dart';
 import 'models.dart';
 import 'pistes.dart';
@@ -860,6 +861,10 @@ class _GroupMapPageState extends State<GroupMapPage>
                       ),
                   ],
                 ),
+              // Lift names: zoom-gated and overlap-free; below the pins
+              // and ignoring pointers (see lib/lift_labels.dart).
+              if (_overlay.lifts.isNotEmpty)
+                LiftLabelLayer(lifts: _overlay.lifts),
               if (state != null)
                 MarkerLayer(
                   markers: [

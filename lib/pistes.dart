@@ -130,6 +130,16 @@ class LiftLine {
   /// Top station. See [bottom] for the direction convention.
   LatLng get top => points.last;
 
+  /// Polyline length in metres (sum of segment lengths).
+  double get length {
+    const distance = Distance();
+    var total = 0.0;
+    for (var i = 1; i < points.length; i++) {
+      total += distance.as(LengthUnit.Meter, points[i - 1], points[i]);
+    }
+    return total;
+  }
+
   /// The point at half the polyline's length (not the middle vertex;
   /// OSM vertices are unevenly spaced). Within a segment the point is
   /// interpolated linearly in lat/lng, which is exact enough for

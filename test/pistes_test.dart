@@ -317,6 +317,17 @@ void main() {
       const p = LatLng(36.0, 138.0);
       expect(lift('x', const [p, p]).midpoint, p);
     });
+
+    test('length is the sum of segment lengths', () {
+      const distance = Distance();
+      const a = LatLng(36.0, 138.0);
+      const b = LatLng(36.0, 138.001);
+      const c = LatLng(36.003, 138.001);
+      final expected =
+          distance.as(LengthUnit.Meter, a, b) +
+          distance.as(LengthUnit.Meter, b, c);
+      expect(lift('x', const [a, b, c]).length, closeTo(expected, 1e-6));
+    });
   });
 
   group('bundled Madarao asset', () {
