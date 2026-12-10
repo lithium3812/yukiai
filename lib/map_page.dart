@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
 import 'freshness.dart';
+import 'map_legend.dart';
 import 'models.dart';
 import 'pistes.dart';
 import 'send_decision.dart';
@@ -900,23 +901,36 @@ class _GroupMapPageState extends State<GroupMapPage>
           Positioned(
             top: 12,
             left: 12,
-            child: Card(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.terrain, size: 20),
-                    const SizedBox(width: 6),
-                    const Text('疑似3D'),
-                    Switch(
-                      value: _pseudo3d,
-                      onChanged: (value) =>
-                          setState(() => _pseudo3d = value),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.terrain, size: 20),
+                        const SizedBox(width: 6),
+                        const Text('疑似3D'),
+                        Switch(
+                          value: _pseudo3d,
+                          onChanged: (value) =>
+                              setState(() => _pseudo3d = value),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
-              ),
+                const SizedBox(height: 8),
+                // Always visible: difficulty colours mean nothing without
+                // a key (2026-12-10 device feedback). Left inset matches
+                // the Card's default 4dp margin.
+                const Padding(
+                  padding: EdgeInsets.only(left: 4),
+                  child: PisteLegend(),
+                ),
+              ],
             ),
           ),
           const Positioned(

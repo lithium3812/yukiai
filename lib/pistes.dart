@@ -4,6 +4,72 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 
+/// Map style and legend label for one or more OSM `piste:difficulty`
+/// values. Shared by the piste fills and the map legend.
+class DifficultyStyle {
+  const DifficultyStyle({
+    required this.difficulties,
+    required this.label,
+    required this.base,
+    required this.alpha,
+  });
+
+  /// OSM difficulty values drawn with this style. The first one is the
+  /// row's primary key (used for the legend swatch key).
+  final List<String> difficulties;
+
+  /// Legend label (Japanese UI text).
+  final String label;
+
+  /// Opaque base colour (used for the legend swatch border).
+  final Color base;
+
+  /// Fill alpha on the map.
+  final double alpha;
+
+  /// Translucent fill colour as drawn on the map.
+  Color get fill => base.withValues(alpha: alpha);
+}
+
+/// Difficulty styles in legend order. The intermediate blue is shifted
+/// toward indigo and kept pale so other members' pins stay the strongest
+/// blue. Expert and freeride share one colour, hence one row.
+const List<DifficultyStyle> kLegendDifficulties = [
+  DifficultyStyle(
+    difficulties: ['easy'],
+    label: '初級',
+    base: Color(0xFF4CAF50),
+    alpha: 0.20,
+  ),
+  DifficultyStyle(
+    difficulties: ['intermediate'],
+    label: '中級',
+    base: Color(0xFF5C7CFA),
+    alpha: 0.20,
+  ),
+  DifficultyStyle(
+    difficulties: ['advanced'],
+    label: '上級',
+    base: Color(0xFFE53935),
+    alpha: 0.18,
+  ),
+  DifficultyStyle(
+    difficulties: ['expert', 'freeride'],
+    label: '最上級・非圧雪',
+    base: Color(0xFF37474F),
+    alpha: 0.22,
+  ),
+];
+
+/// The style for [difficulty], or null if it has no legend row.
+DifficultyStyle? difficultyStyleFor(String? difficulty) {
+  if (difficulty == null) return null;
+  for (final style in kLegendDifficulties) {
+    if (style.difficulties.contains(difficulty)) return style;
+  }
+  return null;
+}
+
 /// Piste areas of one difficulty from the bundled resort GeoJSON.
 ///
 /// The generator (tool/fetch_pistes.py) merges every piste of one
@@ -22,23 +88,11 @@ class PisteArea {
   final List<List<LatLng>> outers;
   final List<List<List<LatLng>>> holes;
 
-  /// Soft fill colour. The intermediate blue is shifted toward indigo
-  /// and kept pale so other members' pins stay the strongest blue.
-  Color get fillColor {
-    switch (difficulty) {
-      case 'easy':
-        return const Color(0xFF4CAF50).withValues(alpha: 0.20);
-      case 'intermediate':
-        return const Color(0xFF5C7CFA).withValues(alpha: 0.20);
-      case 'advanced':
-        return const Color(0xFFE53935).withValues(alpha: 0.18);
-      case 'expert':
-      case 'freeride':
-        return const Color(0xFF37474F).withValues(alpha: 0.22);
-      default:
-        return Colors.grey.withValues(alpha: 0.10);
-    }
-  }
+  /// Soft fill colour, from [kLegendDifficulties] so the map and the
+  /// legend cannot drift apart. Unknown/untagged pistes get a faint grey.
+  Color get fillColor =>
+      difficultyStyleFor(difficulty)?.fill ??
+      Colors.grey.withValues(alpha: 0.10);
 
   /// Draw order: easy first, so harder runs are tinted on top.
   int get drawOrder => switch (difficulty) {
