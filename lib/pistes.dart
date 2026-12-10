@@ -159,9 +159,38 @@ class LiftLine {
     return points.last; // floating-point leftovers
   }
 
-  static const Color color = Color(0x8C424242); // #424242 at 0.55
-  static const double strokeWidth = 1.2;
+  // Lift symbol: an opaque dark core on a wider white casing, so the
+  // line reads as infrastructure over piste fills and hillshade rather
+  // than as a faint boundary line.
+
+  /// Core line colour (#212121, opaque).
+  static const Color coreColor = Color(0xFF212121);
+
+  /// Core line width in logical pixels.
+  static const double coreWidth = 2.0;
+
+  /// Casing colour, drawn under the core.
+  static const Color casingColor = Color(0xFFFFFFFF);
+
+  /// Casing width in logical pixels (wider than [coreWidth]).
+  static const double casingWidth = 4.5;
+
+  /// Station dot radius in logical pixels (not metres).
+  static const double stationRadius = 4.0;
+
+  /// Station dot fill. Top and bottom stations use the same symbol.
+  static const Color stationColor = coreColor;
+
+  /// Station dot border colour and width.
+  static const Color stationBorderColor = casingColor;
+  static const double stationBorderWidth = 1.5;
 }
+
+/// Station dot positions: both endpoints ([LiftLine.bottom] and
+/// [LiftLine.top]) of every lift, in lift order.
+List<LatLng> liftStationPoints(ResortOverlay overlay) => [
+  for (final lift in overlay.lifts) ...[lift.bottom, lift.top],
+];
 
 /// Parsed resort overlay: piste areas (in draw order) and lifts.
 class ResortOverlay {

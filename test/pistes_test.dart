@@ -220,6 +220,49 @@ void main() {
     });
   });
 
+  group('LiftLine style', () {
+    // Guards against a regression to the old faint grey line
+    // (#424242 at 0.55, 1.2 px), which read as a boundary, not a lift.
+    test('core is opaque', () {
+      expect(LiftLine.coreColor.a, 1.0);
+    });
+
+    test('core is darker than every piste base colour', () {
+      final core = LiftLine.coreColor.computeLuminance();
+      for (final style in kLegendDifficulties) {
+        expect(
+          core,
+          lessThan(style.base.computeLuminance()),
+          reason: style.label,
+        );
+      }
+    });
+
+    test('casing is wider than core', () {
+      expect(LiftLine.casingWidth, greaterThan(LiftLine.coreWidth));
+    });
+  });
+
+  group('liftStationPoints', () {
+    test('returns bottom then top for each lift, in lift order', () {
+      const a = [
+        LatLng(36.0, 138.0),
+        LatLng(36.05, 138.05),
+        LatLng(36.1, 138.1),
+      ];
+      const b = [LatLng(36.2, 138.2), LatLng(36.3, 138.3)];
+      const overlay = ResortOverlay(
+        areas: [],
+        lifts: [
+          LiftLine(name: 'a', points: a),
+          LiftLine(name: 'b', points: b),
+        ],
+      );
+      expect(liftStationPoints(overlay), [a.first, a.last, b.first, b.last]);
+      expect(liftStationPoints(ResortOverlay.empty), isEmpty);
+    });
+  });
+
   group('LiftLine helpers', () {
     LiftLine lift(String? name, [List<LatLng>? points]) => LiftLine(
       name: name,
@@ -307,6 +350,15 @@ void main() {
       expect(labels, everyElement(isNotNull));
       expect(labels.toSet(), hasLength(labels.length));
       expect(labels, contains('No.2'));
+    });
+
+    test('liftStationPoints gives exactly two stations per lift', () {
+      final stations = liftStationPoints(overlay);
+      expect(stations, hasLength(2 * overlay.lifts.length));
+      for (var i = 0; i < overlay.lifts.length; i++) {
+        expect(stations[2 * i], overlay.lifts[i].points.first);
+        expect(stations[2 * i + 1], overlay.lifts[i].points.last);
+      }
     });
 
     test('everything lies inside the ADR-009 camera bounds', () {

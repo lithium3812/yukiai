@@ -826,14 +826,37 @@ class _GroupMapPageState extends State<GroupMapPage>
                         ),
                   ],
                 ),
+              // Lifts: all white casings first, then all dark cores, so a
+              // casing never covers another lift's core; then station
+              // dots. No hit handling (as for the polygons), so long-press
+              // for the meeting pin still works on lifts.
               if (_overlay.lifts.isNotEmpty)
                 PolylineLayer(
                   polylines: [
                     for (final lift in _overlay.lifts)
                       Polyline(
                         points: lift.points,
-                        color: LiftLine.color,
-                        strokeWidth: LiftLine.strokeWidth,
+                        color: LiftLine.casingColor,
+                        strokeWidth: LiftLine.casingWidth,
+                      ),
+                    for (final lift in _overlay.lifts)
+                      Polyline(
+                        points: lift.points,
+                        color: LiftLine.coreColor,
+                        strokeWidth: LiftLine.coreWidth,
+                      ),
+                  ],
+                ),
+              if (_overlay.lifts.isNotEmpty)
+                CircleLayer(
+                  circles: [
+                    for (final station in liftStationPoints(_overlay))
+                      CircleMarker(
+                        point: station,
+                        radius: LiftLine.stationRadius,
+                        color: LiftLine.stationColor,
+                        borderColor: LiftLine.stationBorderColor,
+                        borderStrokeWidth: LiftLine.stationBorderWidth,
                       ),
                   ],
                 ),
