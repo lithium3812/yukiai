@@ -64,12 +64,16 @@ workflows:
       #   both partitions (--expired and --not-expired; the CLI treats them
       #   as mutually exclusive) and use max(expired, not-expired) + 1.
       # - Either partition may legitimately be empty (nothing expired yet, or
-      #   everything expired): a non-zero exit or empty output from one query
-      #   is logged and that partition is treated as absent.
-      # - Non-empty output that is not a positive integer fails the build
-      #   (likely an API/CLI problem; using only the other partition could
-      #   pick a number below an existing build). Both partitions absent also
-      #   fails the build. There is no fallback number.
+      #   everything expired). For an empty partition the CLI logs "Did not
+      #   find latest build for app ..." and exits 0 with empty stdout
+      #   (codemagic-cli-tools 0.73.2); that partition is treated as absent.
+      # - A non-zero exit means an exception (API/auth/CLI error), not an
+      #   empty partition, so it fails the build. Treating it as absent
+      #   would let a transient failure of the --expired query silently
+      #   drop expired 102 and reuse a low number from --not-expired.
+      # - Non-empty output that is not a positive integer (including "0")
+      #   also fails the build, for the same reason. Both partitions absent
+      #   fails the build too. There is no fallback number.
       # - The argument is the numeric Apple ID (APP_STORE_APPLE_ID), not the
       #   bundle ID. Auth comes from the "Yukiai" integration.
       - name: Build IPA with latest App Store Connect build number + 1
@@ -83,14 +87,16 @@ workflows:
             exit 1
           fi
           # Prints the latest build number in one partition (--expired or
-          # --not-expired), or nothing if that partition has no builds.
-          # Returns non-zero if the output is not a positive integer.
+          # --not-expired), or nothing if that partition has no builds (the
+          # CLI exits 0 with empty stdout then). Returns non-zero if the CLI
+          # exits non-zero (API/auth/CLI error) or the output is not a
+          # positive integer.
           latest_in() {
             local flag="$1" out
             if ! out=$(app-store-connect get-latest-testflight-build-number \
                 --all-versions "$flag" "$APP_STORE_APPLE_ID"); then
-              echo "Lookup $flag exited non-zero; treating partition as absent. Output: '${out:-}'" >&2
-              return 0
+              echo "ERROR: lookup $flag exited non-zero (API/auth/CLI error). Output: '${out:-}'" >&2
+              return 1
             fi
             if [ -z "$out" ]; then
               echo "Lookup $flag returned no output; treating partition as absent" >&2
@@ -190,14 +196,16 @@ workflows:
             exit 1
           fi
           # Prints the latest build number in one partition (--expired or
-          # --not-expired), or nothing if that partition has no builds.
-          # Returns non-zero if the output is not a positive integer.
+          # --not-expired), or nothing if that partition has no builds (the
+          # CLI exits 0 with empty stdout then). Returns non-zero if the CLI
+          # exits non-zero (API/auth/CLI error) or the output is not a
+          # positive integer.
           latest_in() {
             local flag="$1" out
             if ! out=$(app-store-connect get-latest-testflight-build-number \
                 --all-versions "$flag" "$APP_STORE_APPLE_ID"); then
-              echo "Lookup $flag exited non-zero; treating partition as absent. Output: '${out:-}'" >&2
-              return 0
+              echo "ERROR: lookup $flag exited non-zero (API/auth/CLI error). Output: '${out:-}'" >&2
+              return 1
             fi
             if [ -z "$out" ]; then
               echo "Lookup $flag returned no output; treating partition as absent" >&2
