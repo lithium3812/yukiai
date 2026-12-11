@@ -4,13 +4,22 @@ Shared by tool/fetch_pistes.py and tool/fetch_terrain_tiles.py. Each
 entry in resorts.json describes one registry resort:
 
     id         stable slug, same as Resort.id in lib/resorts.dart
-    select     which OSM features belong to the resort; currently only
-               {"bbox": {south, west, north, east}} (degrees, WGS84)
+    select     which OSM features belong to the resort:
+               {"bbox": {south, west, north, east}} (degrees, WGS84):
+                   every included feature inside the bbox; or
+               {"bbox": {...}, "areas": [osm ids]}: the bbox is only the
+                   fetch window; features are kept by ski area (OSM
+                   landuse=winter_sports; a bare id is a way, else
+                   "way/N" / "relation/N"), see tool/resort_select.py.
+                   Scope is a config change: list 13 or 15 areas.
     pistes     {"out": repo-relative GeoJSON path}, plus optional
                overrides of defaults.pistes
     lifts      optional overrides of defaults.lifts
     hillshade  {"bbox": {...}, "zooms": [...], "out_dir": repo-relative
                directory}, or absent/null for no pack
+    qa         optional QA inputs (tool/resort_qa.py): "expected_lifts"
+               {area id: official count} (L8), "expected_difficulty"
+               {difficulty: share 0..1} (P2)
 
 The top-level "defaults" holds the OSM inclusion policy shared by all
 resorts (lift types, piste types, connection ribbons); see policy().
@@ -104,10 +113,37 @@ def load_resort(resort_id, path=CONFIG_PATH):
 
 
 def select_bbox(resort):
+    """The Overpass fetch window (also the selection in bbox mode)."""
     select = resort["select"]
     if "bbox" not in select:
-        raise SystemExit(f"{resort['id']}: only select.bbox is supported")
+        raise SystemExit(f"{resort['id']}: select.bbox is required (the fetch window)")
+    unknown = set(select) - {"bbox", "areas", "_comment"}
+    if unknown:
+        raise SystemExit(f"{resort['id']}: unknown select keys {sorted(unknown)}")
     return Bbox(select["bbox"])
+
+
+def select_areas(resort):
+    """Normalised area keys ("way/N") in areas mode, or None in bbox mode."""
+    areas = resort["select"].get("areas")
+    if areas is None:
+        return None
+    if not isinstance(areas, list) or not areas:
+        raise SystemExit(f"{resort['id']}: select.areas must be a non-empty list")
+    keys = []
+    for a in areas:
+        if isinstance(a, bool):
+            raise SystemExit(f"{resort['id']}: bad area id {a!r}")
+        if isinstance(a, int):
+            keys.append(f"way/{a}")
+        elif isinstance(a, str) and a.partition("/")[0] in ("way", "relation") \
+                and a.partition("/")[2].isdigit():
+            keys.append(a)
+        else:
+            raise SystemExit(f"{resort['id']}: bad area id {a!r} (way id, or 'way/N' / 'relation/N')")
+    if len(set(keys)) != len(keys):
+        raise SystemExit(f"{resort['id']}: duplicate ids in select.areas")
+    return keys
 
 
 def utm_zone(lon):
