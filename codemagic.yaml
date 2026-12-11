@@ -25,6 +25,9 @@ workflows:
         - signing
       vars:
         BUNDLE_ID: "ski.yukiai.app"
+        # Numeric Apple ID of the app (App Store Connect > App Information),
+        # used for the build-number lookup. Not the bundle ID.
+        APP_STORE_APPLE_ID: "6844990289"
       flutter: 3.50.1
       xcode: latest
       cocoapods: default
@@ -44,19 +47,45 @@ workflows:
       - name: Run tests
         script: |
           flutter test
-      # iOS build number = Codemagic BUILD_NUMBER (per-workflow counter,
-      # documented at docs.codemagic.io/knowledge-codemagic/build-versioning/).
-      # If this workflow or the Codemagic app is ever re-created, the counter
-      # restarts at 1: set BUILD_NUMBER_OFFSET (workflow env var) above the
-      # highest build number already in App Store Connect.
-      - name: Build IPA with Codemagic BUILD_NUMBER as build number
+      # iOS build number = latest build in App Store Connect + 1, looked up
+      # with Codemagic CLI tools. Identical logic in ios-testflight-tuning;
+      # keep the two in sync.
+      # - Not Codemagic's BUILD_NUMBER: that counter is per workflow, so
+      #   ios-testflight and ios-testflight-tuning diverge (tuning used an
+      #   offset of 100 and reached 102, then ios-testflight uploaded 11,
+      #   which TestFlight does not offer as an update over 102).
+      # - latest + 1 is monotonic across both workflows and survives
+      #   re-creating a workflow or the Codemagic app.
+      # - --all-versions: take the maximum across every marketing version.
+      #   Expired builds are included (the CLI only filters them with
+      #   --expired / --not-expired), so a number is never reused.
+      # - The argument is the numeric Apple ID (APP_STORE_APPLE_ID), not the
+      #   bundle ID. Auth comes from the "Yukiai" integration.
+      # - Any lookup failure fails the build; there is no fallback number.
+      - name: Build IPA with latest App Store Connect build number + 1
         script: |
           set -euo pipefail
-          if [ -z "${BUILD_NUMBER:-}" ]; then
-            echo "ERROR: BUILD_NUMBER is not set (not running on Codemagic?)" >&2
+          # Build number = latest App Store Connect build + 1 (see comment above).
+          # Never fall back to 1 or BUILD_NUMBER: a stale number uploads a
+          # build TestFlight will not offer as an update.
+          if [ -z "${APP_STORE_APPLE_ID:-}" ]; then
+            echo "ERROR: APP_STORE_APPLE_ID is not set" >&2
             exit 1
           fi
-          BUILD_NUM=$(( BUILD_NUMBER + ${BUILD_NUMBER_OFFSET:-0} ))
+          if ! LATEST=$(app-store-connect get-latest-testflight-build-number \
+              --all-versions "$APP_STORE_APPLE_ID"); then
+            if [ -n "${LATEST:-}" ]; then
+              printf '%s\n' "$LATEST" >&2
+            fi
+            echo "ERROR: could not read the latest TestFlight build number for app $APP_STORE_APPLE_ID from App Store Connect" >&2
+            exit 1
+          fi
+          if ! [[ "$LATEST" =~ ^[0-9]+$ ]] || (( 10#$LATEST == 0 )); then
+            echo "ERROR: latest TestFlight build number is not a positive integer: '$LATEST'" >&2
+            exit 1
+          fi
+          BUILD_NUM=$(( 10#$LATEST + 1 ))
+          echo "Latest App Store Connect build number: $LATEST"
           echo "Using build number: $BUILD_NUM"
           flutter build ipa --release \
             --build-number="$BUILD_NUM" \
@@ -82,11 +111,9 @@ workflows:
   # --dart-define=DEV_PANEL=true so the map page shows the style tuning
   # panel (lib/map_style_tuning.dart). Use it to pick style values on a
   # device, then bake them into the constants; never ship it as a release.
-  # Codemagic's BUILD_NUMBER counter is per workflow, so this workflow sets
-  # BUILD_NUMBER_OFFSET: "100" in its vars below: tuning builds are numbered
-  # 101, 102, ..., above ios-testflight's own counter so uploads do not
-  # collide. If ios-testflight build numbers ever approach 100, raise this
-  # offset.
+  # Both workflows share one build-number sequence (latest App Store
+  # Connect build + 1), so tuning and release uploads never collide and
+  # whichever was uploaded last is offered as the TestFlight update.
   ios-testflight-tuning:
     name: iOS TestFlight (style tuning panel)
     max_build_duration: 60
@@ -98,7 +125,9 @@ workflows:
         - signing
       vars:
         BUNDLE_ID: "ski.yukiai.app"
-        BUILD_NUMBER_OFFSET: "100"
+        # Numeric Apple ID of the app (App Store Connect > App Information),
+        # used for the build-number lookup. Not the bundle ID.
+        APP_STORE_APPLE_ID: "6844990289"
       flutter: 3.50.1
       xcode: latest
       cocoapods: default
@@ -118,14 +147,32 @@ workflows:
       - name: Run tests
         script: |
           flutter test
+      # Build number: same latest + 1 logic as ios-testflight (see the
+      # comment there); keep the two in sync.
       - name: Build IPA with DEV_PANEL=true
         script: |
           set -euo pipefail
-          if [ -z "${BUILD_NUMBER:-}" ]; then
-            echo "ERROR: BUILD_NUMBER is not set (not running on Codemagic?)" >&2
+          # Build number = latest App Store Connect build + 1 (see comment above).
+          # Never fall back to 1 or BUILD_NUMBER: a stale number uploads a
+          # build TestFlight will not offer as an update.
+          if [ -z "${APP_STORE_APPLE_ID:-}" ]; then
+            echo "ERROR: APP_STORE_APPLE_ID is not set" >&2
             exit 1
           fi
-          BUILD_NUM=$(( BUILD_NUMBER + ${BUILD_NUMBER_OFFSET:-0} ))
+          if ! LATEST=$(app-store-connect get-latest-testflight-build-number \
+              --all-versions "$APP_STORE_APPLE_ID"); then
+            if [ -n "${LATEST:-}" ]; then
+              printf '%s\n' "$LATEST" >&2
+            fi
+            echo "ERROR: could not read the latest TestFlight build number for app $APP_STORE_APPLE_ID from App Store Connect" >&2
+            exit 1
+          fi
+          if ! [[ "$LATEST" =~ ^[0-9]+$ ]] || (( 10#$LATEST == 0 )); then
+            echo "ERROR: latest TestFlight build number is not a positive integer: '$LATEST'" >&2
+            exit 1
+          fi
+          BUILD_NUM=$(( 10#$LATEST + 1 ))
+          echo "Latest App Store Connect build number: $LATEST"
           echo "Using build number: $BUILD_NUM"
           flutter build ipa --release \
             --build-number="$BUILD_NUM" \
