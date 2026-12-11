@@ -76,7 +76,7 @@ final Resort kMadarao = Resort(
   minZoom: 13,
   pistesAsset: 'assets/madarao_pistes.geojson',
   // Pack bbox: lat 36.80–36.92, lon 138.21–138.36. Keep in sync with
-  // tool/fetch_terrain_tiles.py.
+  // tool/resorts.json (checked by test/resort_config_test.dart).
   hillshade: const HillshadePack(
     directory: 'assets/terrain/madarao_hillshade',
     ranges: [

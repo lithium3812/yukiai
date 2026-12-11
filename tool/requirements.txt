@@ -1,0 +1,8 @@
+# Generator dependencies for tool/fetch_pistes.py and tool/fetch_terrain_tiles.py.
+# Not used by the app or its CI. Versions verified on 2026-12-11 (Python 3.12):
+#   python3 -m venv ~/.venvs/yukiai-tool
+#   ~/.venvs/yukiai-tool/bin/pip install -r tool/requirements.txt
+shapely==2.2.0
+pyproj==3.8.0
+numpy==2.5.5
+Pillow==13.0.0

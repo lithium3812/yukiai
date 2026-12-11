@@ -1,0 +1,19 @@
+{
+  "_comment": "Generator config per resort, read by tool/fetch_pistes.py and tool/fetch_terrain_tiles.py (see tool/resort_config.py). Paths are relative to the repo root. lib/resorts.dart must match: pistes.out == Resort.pistesAsset, hillshade.out_dir == HillshadePack.directory, and the tile ranges implied by hillshade.bbox + zooms == HillshadePack.ranges (checked by test/resort_config_test.dart). The UTM zone is derived from the centre longitude of select.bbox.",
+  "resorts": [
+    {
+      "id": "madarao",
+      "select": {
+        "bbox": {"south": 36.80, "west": 138.21, "north": 36.92, "east": 138.36}
+      },
+      "pistes": {
+        "out": "assets/madarao_pistes.geojson"
+      },
+      "hillshade": {
+        "bbox": {"south": 36.80, "west": 138.21, "north": 36.92, "east": 138.36},
+        "zooms": [13, 14, 15],
+        "out_dir": "assets/terrain/madarao_hillshade"
+      }
+    }
+  ]
+}
