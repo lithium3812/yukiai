@@ -134,5 +134,14 @@ void main() {
     test('min zoom matches the lowest hillshade zoom', () {
       expect(kShigaKogen.minZoom, kShigaKogen.hillshade!.minZoom);
     });
+
+    test('name and asset paths are the curated values', () {
+      expect(kShigaKogen.name, '志賀高原（中央・焼額山・奥志賀）');
+      expect(kShigaKogen.pistesAsset, 'assets/shiga_kogen_pistes.geojson');
+      expect(
+        kShigaKogen.hillshade!.directory,
+        'assets/terrain/shiga_kogen_hillshade',
+      );
+    });
   });
 }

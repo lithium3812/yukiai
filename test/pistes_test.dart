@@ -454,21 +454,51 @@ void main() {
 
       test('every lift type is one the generator policy includes', () {
         // ADR-013 addendum (2026-12-11): tool/resorts.json defaults list
-        // the included aerialway types; the asset must stay within them.
+        // the included aerialway types, and a resort entry may override
+        // them (key by key, as tool/resort_config.py policy() does); the
+        // asset must stay within the resolved list.
         final config = jsonDecode(
           File('tool/resorts.json').readAsStringSync(),
         ) as Map<String, dynamic>;
-        final included = [
+        final defaults = [
           for (final t
               in (config['defaults'] as Map)['lifts']['aerialway'] as List)
             t as String,
         ];
         expect(
-          included,
+          defaults,
           containsAll(['chair_lift', 'gondola', 'cable_car', 'mixed_lift']),
         );
+        final entry = (config['resorts'] as List)
+            .cast<Map<String, dynamic>>()
+            .singleWhere((r) => r['id'] == resort.id);
+        final override = (entry['lifts'] as Map?)?['aerialway'] as List?;
+        final included = override == null
+            ? defaults
+            : [for (final t in override) t as String];
         for (final lift in overlay.lifts) {
           expect(included, contains(lift.aerialway), reason: '${lift.name}');
+        }
+      });
+
+      test('every lift has a valid direction_source; DEM lifts rise', () {
+        // ADR-014 / plan step D5: the generator records how it oriented
+        // each lift. Where the DEM decided, the top must be higher.
+        for (final lift in overlay.lifts) {
+          expect(
+            lift.directionSource,
+            isIn(const ['dem', 'osm_station', 'osm_order']),
+            reason: lift.name,
+          );
+          if (lift.directionSource == 'dem') {
+            expect(lift.eleBottom, isNotNull, reason: lift.name);
+            expect(lift.eleTop, isNotNull, reason: lift.name);
+            expect(
+              lift.eleTop!,
+              greaterThan(lift.eleBottom!),
+              reason: '${lift.name} rise',
+            );
+          }
         }
       });
 
@@ -572,6 +602,34 @@ void main() {
           reason: '${lift.name} rise',
         );
       }
+    });
+  });
+
+  group('bundled Shiga Kogen asset (pins)', () {
+    late ResortOverlay overlay;
+
+    setUpAll(() {
+      overlay = parseResortOverlay(
+        jsonDecode(File(kShigaKogen.pistesAsset).readAsStringSync())
+            as Map<String, dynamic>,
+      );
+    });
+
+    test('35 lifts: 34 DEM-oriented, 1 OSM-order fallback', () {
+      // Pins today's breakdown (step G7). The one fallback is
+      // 一の瀬ダイヤモンドペア, too flat for the DEM to decide (1613 m vs
+      // 1619 m), so it keeps OSM way order. If a regeneration changes
+      // this, re-check the lift's direction against the official map.
+      expect(overlay.lifts, hasLength(35));
+      final bySource = <String?, int>{};
+      for (final lift in overlay.lifts) {
+        bySource[lift.directionSource] =
+            (bySource[lift.directionSource] ?? 0) + 1;
+      }
+      expect(bySource, {'dem': 34, 'osm_order': 1});
+      final fallback =
+          overlay.lifts.singleWhere((l) => l.directionSource != 'dem');
+      expect(fallback.name, '一の瀬ダイヤモンドペア');
     });
   });
 }
