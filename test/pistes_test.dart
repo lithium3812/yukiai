@@ -98,6 +98,7 @@ void main() {
       final lift = overlay.lifts.single;
       expect(lift.name, 'No.1');
       expect(lift.points, const [LatLng(36.85, 138.28), LatLng(36.86, 138.29)]);
+      expect(lift.aerialway, 'chair_lift');
       // Optional direction fields are absent in this feature.
       expect(lift.eleBottom, isNull);
       expect(lift.eleTop, isNull);
@@ -140,6 +141,41 @@ void main() {
       final bad = parse({'ele_bottom': '918', 'direction_source': 3});
       expect(bad.eleBottom, isNull);
       expect(bad.directionSource, isNull);
+    });
+
+    test('lift aerialway type parses; unnamed lifts are kept', () {
+      List<LiftLine> parse(List<Map<String, dynamic>> props) =>
+          parseResortOverlay(
+            _fc([
+              for (final p in props)
+                _feature(
+                  {'kind': 'lift', ...p},
+                  'LineString',
+                  [
+                    [138.28, 36.85],
+                    [138.29, 36.86],
+                  ],
+                ),
+            ]),
+          ).lifts;
+
+      final lifts = parse([
+        {'name': '東館山ゴンドラリフト', 'aerialway': 'gondola'},
+        {'name': '竜王RW', 'aerialway': 'cable_car'},
+        {'name': null, 'aerialway': 'chair_lift'},
+        {'name': 'x'}, // no aerialway (older asset)
+        {'name': 'y', 'aerialway': 7}, // wrong type
+      ]);
+      expect(lifts.map((l) => l.aerialway), [
+        'gondola',
+        'cable_car',
+        'chair_lift',
+        null,
+        null,
+      ]);
+      // An unnamed lift is still a lift, drawn without a label.
+      expect(lifts[2].name, isNull);
+      expect(lifts[2].label, isNull);
     });
 
     test('piste LineStrings and malformed features are skipped', () {
@@ -419,6 +455,28 @@ void main() {
       expect(labels, everyElement(isNotNull));
       expect(labels.toSet(), hasLength(labels.length));
       expect(labels, contains('No.2'));
+    });
+
+    test('every lift type is one the generator policy includes', () {
+      // ADR-013 addendum (2026-12-11): tool/resorts.json defaults list
+      // the included aerialway types. The asset must carry the type and
+      // stay within that set (Madarao today: 14 chair_lift).
+      final config = jsonDecode(
+        File('tool/resorts.json').readAsStringSync(),
+      ) as Map<String, dynamic>;
+      final included = [
+        for (final t
+            in (config['defaults'] as Map)['lifts']['aerialway'] as List)
+          t as String,
+      ];
+      expect(
+        included,
+        containsAll(['chair_lift', 'gondola', 'cable_car', 'mixed_lift']),
+      );
+      for (final lift in overlay.lifts) {
+        expect(included, contains(lift.aerialway), reason: '${lift.name}');
+      }
+      expect(overlay.lifts.map((l) => l.aerialway), everyElement('chair_lift'));
     });
 
     test('liftBottomStationPoints gives exactly one station per lift', () {

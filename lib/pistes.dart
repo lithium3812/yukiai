@@ -120,12 +120,21 @@ class LiftLine {
   const LiftLine({
     required this.name,
     required this.points,
+    this.aerialway,
     this.eleBottom,
     this.eleTop,
     this.directionSource,
   });
 
+  /// OSM `name`. Null for an unnamed lift, which is drawn without a
+  /// label (the generator includes unnamed chairlifts and gondolas).
   final String? name;
+
+  /// OSM `aerialway` value: `chair_lift`, `gondola`, `cable_car` or
+  /// `mixed_lift` (the types the generator includes; ADR-013 addendum,
+  /// 2026-12-11). Null if the asset has none. Parsed but not used for
+  /// rendering: every lift type is drawn the same for now.
+  final String? aerialway;
 
   /// Vertices, bottom station first. The generator (tool/fetch_pistes.py)
   /// orients every lift bottom -> top, by DEM elevation where available
@@ -321,6 +330,9 @@ ResortOverlay parseResortOverlay(Map<String, dynamic> geojson) {
               ? properties['name'] as String
               : null,
           points: points,
+          aerialway: properties['aerialway'] is String
+              ? properties['aerialway'] as String
+              : null,
           eleBottom: _wholeMetres(properties['ele_bottom']),
           eleTop: _wholeMetres(properties['ele_top']),
           directionSource: properties['direction_source'] is String

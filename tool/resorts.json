@@ -1,5 +1,17 @@
 {
   "_comment": "Generator config per resort, read by tool/fetch_pistes.py and tool/fetch_terrain_tiles.py (see tool/resort_config.py). Paths are relative to the repo root. lib/resorts.dart must match: pistes.out == Resort.pistesAsset, hillshade.out_dir == HillshadePack.directory, and the tile ranges implied by hillshade.bbox + zooms == HillshadePack.ranges (checked by test/resort_config_test.dart). The UTM zone is derived from the centre longitude of select.bbox.",
+  "defaults": {
+    "_comment": "OSM inclusion policy for every resort (ADR-013 addendum, decided 2026-12-11: M1 lift types, M2 connections). A resort entry may override any key of lifts/pistes. lifts.aerialway: included aerialway=* values (surface lifts, zip_line, goods and yes are excluded); require_name false keeps unnamed lifts (drawn without a label). pistes.types: piste:type values drawn by difficulty; pistes.connection_types: piste:type values drawn as connection_width_m ribbons in the untagged style.",
+    "lifts": {
+      "aerialway": ["chair_lift", "gondola", "cable_car", "mixed_lift"],
+      "require_name": false
+    },
+    "pistes": {
+      "types": ["downhill", "snow_park"],
+      "connection_types": ["connection"],
+      "connection_width_m": 15
+    }
+  },
   "resorts": [
     {
       "id": "madarao",

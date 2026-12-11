@@ -13,11 +13,19 @@ tool/resorts.json. Writes the resort's pistes.out (e.g.
 assets/madarao_pistes.geojson). Never hand-edit that file; change this
 script or resorts.json and regenerate.
 
-Source filter (OpenStreetMap, the resort's select.bbox):
-  * pistes: ways with piste:type=downhill or piste:type=snow_park
-    (ski_jump and other piste types are dropped)
-  * lifts:  ways with aerialway=chair_lift that have a name
-    (other aerialway types are dropped)
+Source filter (OpenStreetMap, the resort's select.bbox). The policy is
+"defaults" in tool/resorts.json, overridable per resort (ADR-013
+addendum, 2026-12-11):
+  * pistes: ways with piste:type in pistes.types (downhill, snow_park),
+    drawn by piste:difficulty; ski_jump, skitour, hike, etc. are dropped
+  * connections: ways with piste:type in pistes.connection_types
+    (connection), drawn as pistes.connection_width_m (15 m) ribbons in
+    the untagged style (difficulty null), whatever their difficulty tag
+  * lifts: ways with aerialway in lifts.aerialway (chair_lift, gondola,
+    cable_car, mixed_lift), named or not unless lifts.require_name;
+    surface lifts (drag_lift, t-bar, platter, rope_tow, magic_carpet,
+    ...), zip_line, goods and yes are dropped. The aerialway value is
+    kept in the output; the app draws every type the same for now.
   * stations: nodes/ways with aerialway=station, used only to orient
     lifts (never written to the output)
 
@@ -50,7 +58,8 @@ longitude of select.bbox: EPSG 32600 + zone; Madarao is 54N, EPSG:32654):
   1. Real piste polygons: closed piste ways (first == last vertex) are
      used as areas as they are.
   2. Ribbons: every other piste centerline is buffered with round caps
-     and joins to RIBBON_WIDTH_M[difficulty] (full width). A centerline
+     and joins to RIBBON_WIDTH_M[difficulty] (full width; connections use
+     connection_width_m and join the untagged shape). A centerline
      is skipped when more than SKIP_INSIDE_FRACTION of its length lies
      inside a real polygon with the same name.
   3. All shapes of one difficulty are merged into a single geometry
@@ -66,8 +75,8 @@ Output features:
     Names are dropped: a merged shape has no single name.
   * lifts: LineString, bottom -> top,
     {kind: "lift", name, aerialway, ele_bottom, ele_top, direction_source}
-    ele_bottom / ele_top are whole metres from the DEM (null where the
-    DEM has no data at that end).
+    name is null for an unnamed lift. ele_bottom / ele_top are whole
+    metres from the DEM (null where the DEM has no data at that end).
 
 --from-legacy reads the pre-2026-12 LineString-only asset format
 (e.g. `git show 5df7a46:assets/madarao_pistes.geojson > /tmp/legacy.json`),
@@ -145,21 +154,26 @@ def transform(transformer, geom):
 # Input
 # ----------------------------------------------------------------------
 
-def overpass_query(bbox):
+def overpass_query(bbox, policy):
+    """Overpass QL for the resort bbox and inclusion policy
+    (resort_config.policy). Tag values are validated there."""
     b = bbox.overpass()
+    piste_types = "|".join(policy["piste_types"] + policy["connection_types"])
+    lift_types = "|".join(policy["lift_types"])
+    named = '["name"]' if policy["require_name"] else ""
     return (
         "[out:json][timeout:60];("
-        f'way["piste:type"~"^(downhill|snow_park)$"]({b});'
-        f'way["aerialway"="chair_lift"]["name"]({b});'
+        f'way["piste:type"~"^({piste_types})$"]({b});'
+        f'way["aerialway"~"^({lift_types})$"]{named}({b});'
         f'nwr["aerialway"="station"]({b});'
         ");out geom;"
     )
 
 
-def fetch_overpass_raw(bbox, urls):
+def fetch_overpass_raw(bbox, policy, urls):
     """Returns (raw_bytes, url) from the first endpoint that answers with
     elements. Raises RuntimeError if every endpoint fails."""
-    data = urllib.parse.urlencode({"data": overpass_query(bbox)}).encode()
+    data = urllib.parse.urlencode({"data": overpass_query(bbox, policy)}).encode()
     errors = []
     for url in urls:
         req = urllib.request.Request(
@@ -180,15 +194,23 @@ def fetch_overpass_raw(bbox, urls):
     raise RuntimeError("all Overpass endpoints failed:\n  " + "\n  ".join(errors))
 
 
-def parse_overpass(payload):
-    """Returns (pistes, lifts, stations) from an Overpass JSON payload.
+def parse_overpass(payload, policy):
+    """Returns (pistes, lifts, stations) from an Overpass JSON payload,
+    keeping only what the inclusion policy (resort_config.policy) allows,
+    so a raw file captured with a broader query gives the same result.
 
-    piste:   {"name", "difficulty", "coords": [(lon, lat), ...]}
-    lift:    {"name", "aerialway", "coords": [(lon, lat), ...]}
+    piste:   {"name", "difficulty", "connection": bool,
+              "coords": [(lon, lat), ...]}
+             (a connection's difficulty is None: drawn untagged)
+    lift:    {"id", "name" (None if unnamed), "aerialway",
+              "coords": [(lon, lat), ...]}
     station: {"role": "top" | "bottom" | None, "coords": [(lon, lat), ...]}
     """
     if "elements" not in payload:
         raise RuntimeError(f"unexpected Overpass response: {str(payload)[:200]}")
+    piste_types = set(policy["piste_types"])
+    connection_types = set(policy["connection_types"])
+    lift_types = set(policy["lift_types"])
     pistes, lifts, stations = [], [], []
     for el in payload["elements"]:
         tags = el.get("tags", {})
@@ -206,19 +228,31 @@ def parse_overpass(payload):
             continue
         if len(coords) < 2:
             continue
-        if tags.get("piste:type") in ("downhill", "snow_park"):
+        piste_type = tags.get("piste:type")
+        aerialway = tags.get("aerialway")
+        if piste_type in piste_types or piste_type in connection_types:
+            connection = piste_type in connection_types
             pistes.append({
                 "name": tags.get("piste:name") or tags.get("name"),
-                "difficulty": tags.get("piste:difficulty"),
+                "difficulty": None if connection else tags.get("piste:difficulty"),
+                "connection": connection,
                 "coords": coords,
             })
-        elif tags.get("aerialway") == "chair_lift" and tags.get("name"):
+        elif aerialway in lift_types and (tags.get("name") or not policy["require_name"]):
             lifts.append({
-                "name": tags["name"],
-                "aerialway": "chair_lift",
+                "id": el.get("id"),
+                "name": tags.get("name") or None,
+                "aerialway": aerialway,
                 "coords": coords,
             })
     return pistes, lifts, stations
+
+
+def lift_label(lift):
+    """Human-readable lift name for logs and warnings."""
+    if lift["name"]:
+        return lift["name"]
+    return f"(unnamed {lift['aerialway']} way {lift.get('id')})"
 
 
 def raw_path(raw_dir, resort_id):
@@ -248,6 +282,7 @@ def read_legacy(path):
             pistes.append({
                 "name": p.get("name"),
                 "difficulty": p.get("difficulty"),
+                "connection": False,
                 "coords": coords,
             })
     return pistes, lifts, []
@@ -261,10 +296,12 @@ def _is_closed(coords):
     return len(coords) >= 4 and coords[0] == coords[-1]
 
 
-def build_areas(pistes, to_utm, to_wgs):
+def build_areas(pistes, to_utm, to_wgs, connection_width_m):
     """Returns [(difficulty, geometry_wgs84, source)] in draw order.
 
     to_utm / to_wgs: pyproj transformers for the resort's UTM zone.
+    Connection centerlines are buffered to connection_width_m; their
+    difficulty is already None, so they merge into the untagged shape.
     """
     real = defaultdict(list)     # difficulty -> [Polygon (UTM)]
     real_by_name = defaultdict(list)  # (name, difficulty) -> [Polygon]
@@ -290,13 +327,18 @@ def build_areas(pistes, to_utm, to_wgs):
             if inside > SKIP_INSIDE_FRACTION:
                 skipped += 1
                 continue
-        width = RIBBON_WIDTH_M.get(p["difficulty"], RIBBON_WIDTH_M[None])
+        if p["connection"]:
+            width = connection_width_m
+        else:
+            width = RIBBON_WIDTH_M.get(p["difficulty"], RIBBON_WIDTH_M[None])
         ribbons[p["difficulty"]].append(
             line.buffer(width / 2, quad_segs=QUAD_SEGS, cap_style="round", join_style="round")
         )
 
+    connections = sum(1 for p in pistes if p["connection"])
     print(f"input: {sum(map(len, real.values()))} real polygons, "
-          f"{len(lines)} centerlines ({skipped} skipped as covered by a same-name polygon)")
+          f"{len(lines)} centerlines ({skipped} skipped as covered by a same-name polygon), "
+          f"{connections} connection ways")
 
     out = []
     known = set(DIFFICULTY_ORDER)
@@ -486,7 +528,7 @@ def orient_lifts(lifts, stations, samples, to_utm):
             votes.append(v1 == "top")
         station_says = votes[0] if votes and len(set(votes)) == 1 else None
 
-        name = lift["name"]
+        name = lift_label(lift)
         if rise is not None and abs(rise) >= MIN_RISE_M:
             reverse = rise < 0
             source = "dem"
@@ -553,9 +595,15 @@ def main() -> int:
 
     resort = resort_config.load_resort(args.resort)
     bbox = resort_config.select_bbox(resort)
+    policy = resort_config.policy(resort)
     to_utm, to_wgs = utm_transformers(bbox.center_lon)
     print(f"resort: {resort['id']}, bbox {bbox.overpass()}, "
           f"UTM EPSG:{resort_config.utm_epsg_north(bbox.center_lon)}")
+    print(f"policy: lifts {'|'.join(policy['lift_types'])}"
+          f"{' (named only)' if policy['require_name'] else ''}; "
+          f"pistes {'|'.join(policy['piste_types'])}; connections "
+          f"{'|'.join(policy['connection_types']) or 'none'} "
+          f"at {policy['connection_width_m']:g} m")
 
     if args.from_legacy:
         pistes, lifts, stations = read_legacy(args.from_legacy)
@@ -566,11 +614,12 @@ def main() -> int:
             print(f"no raw Overpass response at {path} (create one with --save-raw)",
                   file=sys.stderr)
             return 1
-        pistes, lifts, stations = parse_overpass(json.loads(path.read_bytes()))
+        pistes, lifts, stations = parse_overpass(json.loads(path.read_bytes()), policy)
         print(f"source: raw {path}")
     else:
         try:
-            raw, url = fetch_overpass_raw(bbox, args.overpass_url or DEFAULT_OVERPASS_URLS)
+            raw, url = fetch_overpass_raw(bbox, policy,
+                                          args.overpass_url or DEFAULT_OVERPASS_URLS)
         except RuntimeError as e:
             print(e, file=sys.stderr)
             return 1
@@ -580,7 +629,7 @@ def main() -> int:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(raw)
             print(f"saved raw response to {path}")
-        pistes, lifts, stations = parse_overpass(json.loads(raw))
+        pistes, lifts, stations = parse_overpass(json.loads(raw), policy)
 
     # DEM samples: cached with --from-raw (offline), live otherwise.
     try:
@@ -600,7 +649,8 @@ def main() -> int:
     warnings = orient_lifts(lifts, stations, samples, to_utm)
 
     features = []
-    for diff, geom, source in build_areas(pistes, to_utm, to_wgs):
+    for diff, geom, source in build_areas(pistes, to_utm, to_wgs,
+                                          policy["connection_width_m"]):
         features.append({
             "type": "Feature",
             "properties": {"kind": "piste", "difficulty": diff, "source": source},
@@ -634,10 +684,13 @@ def main() -> int:
     for lift in lifts:
         rise = (lift["ele_top"] - lift["ele_bottom"]
                 if lift["ele_top"] is not None and lift["ele_bottom"] is not None else None)
-        print(f"  {lift['name']:14} {lift['direction_source']:11} "
+        print(f"  {lift_label(lift):14} {lift['aerialway']:10} {lift['direction_source']:11} "
               f"bottom={lift['ele_bottom']} top={lift['ele_top']} "
               f"rise={'n/a' if rise is None else f'{rise:+d}'} m"
               f"{'  REVERSED' if lift['reversed'] else ''}")
+    for lift in lifts:
+        if not lift["name"]:
+            warnings.append(f"{lift_label(lift)}: unnamed lift, drawn without a label")
     for w in warnings:
         print(f"WARNING: {w}", file=sys.stderr)
     area_v = sum(_count_vertices(f["geometry"]) for f in features if f["properties"]["kind"] == "piste")
