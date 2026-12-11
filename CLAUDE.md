@@ -7,7 +7,7 @@ Friends separated at a ski resort see each other's live location on a resort map
 Product decisions and their history live in Notion, not in this repo:
 
 - Hub: https://app.notion.com/p/4299bbcfd20d81cf8d83fe93566e2375
-- ADRs (ADR-001 to 006): https://app.notion.com/p/4299bbcfd20d-81c2-b149-f899e229b262
+- ADRs (ADR-001 to 014): https://app.notion.com/p/4299bbcfd20d-81c2-b149-f899e229b262
 
 Read the relevant ADR before changing anything it covers. Key decisions in one line each:
 
@@ -15,6 +15,9 @@ Read the relevant ADR before changing anything it covers. Key decisions in one l
 - ADR-003: Supabase backend. ADR-004: Codemagic + TestFlight for iOS distribution.
 - ADR-005: no personal data, ever (see constraints below). ADR-006: position-history retention (see constraints).
 - ADR-009: map camera constrained to the resort area, min zoom ~13. ADR-010: pseudo-3D (hillshade) ON by default for the bundled Madarao pack — default reversed to OFF on 2026-12-09 after real-device feedback (hillshade at 40% opacity when on, lowered to 23% by the 2026-12-10 on-device tuning); see the follow-up ADR in Notion.
+- ADR-011: map readability round — pseudo-3D default OFF, weaker hillshade, quieter base map. ADR-012: base map is GSI 白地図 (blank map), maxNativeZoom 14.
+- ADR-013: lifts drawn as white-cased dark lines with name labels from zoom 14; difficulty legend; piste colours follow the official Madarao map (green/red/black/purple). Its decision 1 (dots at both stations) is superseded by ADR-014.
+- ADR-014: lift direction — arrowhead at the top station at all zooms, dot at the bottom; uphill chevrons along the line from zoom 15. Direction relies on lifts being digitised bottom→top (verified by GSI DEM for all 14 Madarao lifts); baking DEM elevations into the generator (plan step D5) is still pending.
 
 ## Verify your work
 
@@ -42,6 +45,8 @@ Single test file: `flutter test test/<name>_test.dart`. CI (GitHub Actions) runs
 - The pseudo-3D hillshade layer is OFF by default and the toggle turns it on, at reduced strength (`kHillshadeOpacity` = 0.23 in `lib/terrain_tiles.dart`; 0.40 until the 2026-12-10 on-device tuning). This reverses ADR-010's default-on after a real-device test on 2026-12-09, where the relief competed with piste/lift/pin information. That is a product decision, not a bug.
 - The map camera's centre is held inside the resort area, and the minimum zoom is 13 (ADR-009: `kMadaraoCameraBounds` and `kMapMinZoom` in `lib/map_page.dart`). Users cannot scroll away from the resort by design.
 - Lift labels are hidden below zoom 14 (`kLiftLabelMinZoom` in `lib/lift_labels.dart`), and at any zoom some labels are dropped when they would overlap a longer lift's label (ADR-013). This is intended, not missing data — every bundled lift has a name.
+- Each lift's top station is an arrowhead and its bottom station is a dot; the two ends deliberately use different symbols (ADR-014, `lib/lift_direction.dart`). The app treats a lift's first vertex as the bottom.
+- Uphill chevrons along lifts are intentionally absent below zoom 15 (`kLiftChevronMinZoom`). Short lifts may show none even at zoom 15 or above, because chevrons are spaced 72 px apart on screen with end insets and a gap at the label midpoint. Because the spacing is in screen pixels, the chevrons' ground positions slide while zooming. That is by design.
 
 ## Distribution
 
