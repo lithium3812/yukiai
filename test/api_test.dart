@@ -55,6 +55,19 @@ void main() {
     );
   });
 
+  test('unknown_resort has a friendly message', () {
+    // Returned by create_group (migration 005) for a resort id the
+    // server has no seed row for.
+    expect(
+      friendlyErrorMessage('unknown_resort'),
+      'このスキー場は現在ご利用いただけません',
+    );
+    expect(
+      const ApiException('unknown_resort').friendlyMessage,
+      friendlyErrorMessage('unknown_resort'),
+    );
+  });
+
   group('positionParams', () {
     test('sends the fix time as a UTC ISO-8601 p_recorded_at', () {
       // 10:05 JST expressed as UTC.

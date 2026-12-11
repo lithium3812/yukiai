@@ -11,12 +11,30 @@ create extension if not exists pg_cron;
 
 -- ---------- tables ----------
 
+-- One row per supported resort; id = the app's registry id
+-- (lib/resorts.dart). A new resort needs a seed row (in a new migration)
+-- before groups can be created there. See migration-005-group-resort.sql.
+create table if not exists public.resorts (
+  id text primary key check (id ~ '^[a-z0-9_]{2,32}$'),
+  name text not null
+);
+insert into public.resorts (id, name)
+values ('madarao', '斑尾高原')
+on conflict (id) do nothing;
+
 create table if not exists public.groups (
   id uuid primary key default gen_random_uuid(),
   token text not null unique,
   created_at timestamptz not null default now(),
-  expires_at timestamptz not null
+  expires_at timestamptz not null,
+  -- The group's resort; joiners get it from join_group / get_state.
+  resort_id text not null default 'madarao' references public.resorts(id)
 );
+-- For databases created before migration 005 (create table above is a
+-- no-op there); existing rows get 'madarao' through the default.
+alter table public.groups
+  add column if not exists resort_id text not null default 'madarao'
+  references public.resorts(id);
 
 create table if not exists public.members (
   id uuid primary key default gen_random_uuid(),
@@ -73,6 +91,7 @@ create table if not exists public.messages (
 
 -- ---------- lock the tables down ----------
 
+alter table public.resorts enable row level security;
 alter table public.groups enable row level security;
 alter table public.members enable row level security;
 alter table public.positions enable row level security;
@@ -80,7 +99,7 @@ alter table public.position_history enable row level security;
 alter table public.meeting_pins enable row level security;
 alter table public.messages enable row level security;
 
-revoke all on public.groups, public.members, public.positions,
+revoke all on public.resorts, public.groups, public.members, public.positions,
   public.position_history, public.meeting_pins, public.messages
   from anon, authenticated;
 
@@ -147,11 +166,17 @@ revoke execute on function public._prune_position_history() from public;
 
 -- Create a group; caller becomes its host. Group ends next morning 05:00 JST.
 -- p_device_id is optional so older app builds keep working (ADR-005).
--- The drop removes the pre-ADR-005 signature if this file is re-run over
--- an existing database, keeping one unambiguous signature per RPC.
+-- p_resort_id defaults to 'madarao' so builds that omit it (pre-005)
+-- keep working; an id that is null or not in resorts is rejected as
+-- unknown_resort.
+-- The drops remove the pre-ADR-005 and pre-005 signatures if this file is
+-- re-run over an existing database, keeping one unambiguous signature per
+-- RPC.
 drop function if exists public.create_group(text);
+drop function if exists public.create_group(text, text);
 create or replace function public.create_group(
-  p_name text, p_device_id text default null
+  p_name text, p_device_id text default null,
+  p_resort_id text default 'madarao'
 )
 returns jsonb
 language plpgsql
@@ -166,10 +191,14 @@ begin
   if p_name is null or length(trim(p_name)) < 1 or length(p_name) > 20 then
     return jsonb_build_object('error', 'invalid_name');
   end if;
+  if p_resort_id is null
+     or not exists (select 1 from public.resorts r where r.id = p_resort_id) then
+    return jsonb_build_object('error', 'unknown_resort');
+  end if;
   v_expires := (date_trunc('day', now() at time zone 'Asia/Tokyo')
                 + interval '29 hours') at time zone 'Asia/Tokyo';
-  insert into public.groups (token, expires_at)
-  values (public._gen_token(12), v_expires)
+  insert into public.groups (token, expires_at, resort_id)
+  values (public._gen_token(12), v_expires, p_resort_id)
   returning * into v_group;
   insert into public.members (group_id, name, member_token, is_host, device_id)
   values (v_group.id, trim(p_name), encode(extensions.gen_random_bytes(24), 'hex'), true,
@@ -180,7 +209,8 @@ begin
     'group_token', v_group.token,
     'member_id', v_member.id,
     'member_token', v_member.member_token,
-    'expires_at', v_group.expires_at
+    'expires_at', v_group.expires_at,
+    'resort_id', v_group.resort_id
   );
 end;
 $$;
@@ -225,7 +255,8 @@ begin
     'group_token', v_group.token,
     'member_id', v_member.id,
     'member_token', v_member.member_token,
-    'expires_at', v_group.expires_at
+    'expires_at', v_group.expires_at,
+    'resort_id', v_group.resort_id
   );
 end;
 $$;
@@ -310,6 +341,7 @@ begin
     'group_id', v_group.id,
     'group_token', v_group.token,
     'expires_at', v_group.expires_at,
+    'resort_id', v_group.resort_id,
     'me', jsonb_build_object('member_id', v_member.id, 'is_host', v_member.is_host),
     'members', coalesce((
       select jsonb_agg(jsonb_build_object(
@@ -479,7 +511,7 @@ $$;
 
 -- ---------- expose ONLY the RPC functions to the API ----------
 
-grant execute on function public.create_group(text, text) to anon;
+grant execute on function public.create_group(text, text, text) to anon;
 grant execute on function public.join_group(text, text, text) to anon;
 grant execute on function public.update_position(text, double precision, double precision, double precision, timestamptz) to anon;
 grant execute on function public.get_state(text) to anon;

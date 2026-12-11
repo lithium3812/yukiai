@@ -34,6 +34,8 @@ String friendlyErrorMessage(String code) {
       return '位置情報を取得できませんでした';
     case 'not_host':
       return 'この操作はホストのみ可能です';
+    case 'unknown_resort':
+      return 'このスキー場は現在ご利用いただけません';
     case 'network':
       return '通信に失敗しました。電波の良い場所で再試行してください';
     case 'bad_response':
