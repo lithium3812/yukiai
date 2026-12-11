@@ -6,6 +6,7 @@ import 'config.dart';
 import 'home_page.dart';
 import 'map_page.dart';
 import 'models.dart';
+import 'resorts.dart';
 import 'session_store.dart';
 
 Future<void> main() async {
@@ -98,6 +99,8 @@ class _SessionGateState extends State<SessionGate> {
     return GroupMapPage(
       key: ValueKey(session.memberToken),
       session: session,
+      // R1: always Madarao; R3 resolves the group's resort.
+      resort: kMadarao,
       api: widget.api,
       store: widget.store,
       onSessionEnded: _onSessionEnded,

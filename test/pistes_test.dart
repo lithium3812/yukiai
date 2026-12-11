@@ -3,8 +3,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
-import 'package:yukiai/map_page.dart';
 import 'package:yukiai/pistes.dart';
+import 'package:yukiai/resorts.dart';
 
 Map<String, dynamic> _fc(List<Object> features) => {
   'type': 'FeatureCollection',
@@ -352,7 +352,7 @@ void main() {
 
     setUpAll(() {
       raw = jsonDecode(
-        File('assets/madarao_pistes.geojson').readAsStringSync(),
+        File(kMadarao.pistesAsset).readAsStringSync(),
       ) as Map<String, dynamic>;
       overlay = parseResortOverlay(raw);
     });
@@ -424,7 +424,7 @@ void main() {
     });
 
     test('everything lies inside the ADR-009 camera bounds', () {
-      expect(kMadaraoCameraBounds.contains(kMadaraoCenter), isTrue);
+      expect(kMadarao.cameraBounds.contains(kMadarao.center), isTrue);
       final points = [
         for (final area in overlay.areas)
           for (final ring in area.outers) ...ring,
@@ -432,7 +432,7 @@ void main() {
       ];
       expect(points, isNotEmpty);
       for (final p in points) {
-        expect(kMadaraoCameraBounds.contains(p), isTrue, reason: '$p');
+        expect(kMadarao.cameraBounds.contains(p), isTrue, reason: '$p');
       }
     });
   });

@@ -16,28 +16,10 @@ import 'map_legend.dart';
 import 'map_style_tuning.dart';
 import 'models.dart';
 import 'pistes.dart';
+import 'resorts.dart';
 import 'send_decision.dart';
 import 'session_store.dart';
 import 'terrain_tiles.dart';
-
-/// Madarao Kogen — the field-test resort and default map centre.
-const LatLng kMadaraoCenter = LatLng(36.8536, 138.2850);
-
-/// ADR-009: the map centre is kept inside this box, so the resort can
-/// never be scrolled off screen. It covers both ski areas (Madarao and
-/// the Tangram side; OSM pistes/lifts span 36.841–36.857 N,
-/// 138.255–138.290 E), the Madarao lodging village (up to ~36.858 N,
-/// 138.297 E), Hotel Tangram and the resort car parks (incl. the two
-/// north of the village at ~36.869 N), plus ~500 m of margin.
-final LatLngBounds kMadaraoCameraBounds = LatLngBounds(
-  const LatLng(36.835, 138.248), // south-west
-  const LatLng(36.872, 138.305), // north-east
-);
-
-/// ADR-009: lowest zoom. At 13 a phone shows ~6 × 10 km, so the whole
-/// Madarao + Tangram area (~4 × 5 km) fits on screen; it is also the
-/// lowest zoom of the bundled hillshade pack ([kHillshadeMinZoom]).
-const double kMapMinZoom = 13;
 
 /// The live group map: member pins with freshness, piste overlay,
 /// meeting pin, canned messages and member management.
@@ -45,6 +27,7 @@ class GroupMapPage extends StatefulWidget {
   const GroupMapPage({
     super.key,
     required this.session,
+    required this.resort,
     required this.api,
     required this.store,
     required this.onSessionEnded,
@@ -52,6 +35,10 @@ class GroupMapPage extends StatefulWidget {
   });
 
   final Session session;
+
+  /// Resort whose map, camera bounds and data packs are shown.
+  final Resort resort;
+
   final MeetupApi api;
   final SessionStore store;
   final VoidCallback onSessionEnded;
@@ -111,7 +98,7 @@ class _GroupMapPageState extends State<GroupMapPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    loadMadaraoOverlay().then((overlay) {
+    loadResortOverlay(widget.resort).then((overlay) {
       final hatch = advancedHatchLines(
         overlay,
         spacingMeters: _tuning.hatchSpacingMeters,
@@ -812,6 +799,7 @@ class _GroupMapPageState extends State<GroupMapPage>
     final now = DateTime.now();
     final state = _state;
     final pin = state?.meetingPin;
+    final hillshade = widget.resort.hillshade;
     return Scaffold(
       appBar: AppBar(
         title: const Text('合流マップ'),
@@ -828,11 +816,12 @@ class _GroupMapPageState extends State<GroupMapPage>
           FlutterMap(
             mapController: _mapController,
             options: MapOptions(
-              initialCenter: kMadaraoCenter,
-              initialZoom: 14,
-              minZoom: kMapMinZoom,
+              // ADR-009: camera held inside the resort's bounds.
+              initialCenter: widget.resort.center,
+              initialZoom: widget.resort.initialZoom,
+              minZoom: widget.resort.minZoom,
               cameraConstraint: CameraConstraint.containCenter(
-                bounds: kMadaraoCameraBounds,
+                bounds: widget.resort.cameraBounds,
               ),
               onLongPress: _onLongPress,
             ),
@@ -845,16 +834,16 @@ class _GroupMapPageState extends State<GroupMapPage>
                 maxNativeZoom: 14,
                 userAgentPackageName: 'ski.yukiai.app',
               ),
-              if (_pseudo3d)
+              if (_pseudo3d && hillshade != null)
                 TileLayer(
                   // Bundled GSI hillshade tiles (offline). The source
                   // tiles are opaque, so blend them over the base map
                   // at reduced strength so relief stays a hint;
                   // outside the bundled pack the provider serves
                   // transparent tiles and the plain 2D map shows.
-                  tileProvider: BundledHillshadeTileProvider(),
-                  minNativeZoom: kHillshadeMinZoom,
-                  maxNativeZoom: kHillshadeMaxZoom,
+                  tileProvider: BundledHillshadeTileProvider(hillshade),
+                  minNativeZoom: hillshade.minZoom,
+                  maxNativeZoom: hillshade.maxZoom,
                   tileBuilder: (context, tileWidget, tile) => Opacity(
                     opacity: _tuning.hillshadeOpacity,
                     child: tileWidget,
@@ -1001,25 +990,29 @@ class _GroupMapPageState extends State<GroupMapPage>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.terrain, size: 20),
-                        const SizedBox(width: 6),
-                        const Text('疑似3D'),
-                        Switch(
-                          value: _pseudo3d,
-                          onChanged: (value) =>
-                              setState(() => _pseudo3d = value),
-                        ),
-                      ],
+                // No pseudo-3D toggle for a resort without a hillshade
+                // pack.
+                if (hillshade != null) ...[
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.terrain, size: 20),
+                          const SizedBox(width: 6),
+                          const Text('疑似3D'),
+                          Switch(
+                            value: _pseudo3d,
+                            onChanged: (value) =>
+                                setState(() => _pseudo3d = value),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 8),
+                  const SizedBox(height: 8),
+                ],
                 // Always visible: difficulty colours mean nothing without
                 // a key (2026-12-10 device feedback). Left inset matches
                 // the Card's default 4dp margin.

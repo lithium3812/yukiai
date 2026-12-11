@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:yukiai/lift_direction.dart';
 import 'package:yukiai/map_legend.dart';
 import 'package:yukiai/pistes.dart';
+import 'package:yukiai/resorts.dart';
 
 /// Records every draw call by name; keeps the arguments of the ones the
 /// lift symbol is expected to make.
@@ -87,7 +88,7 @@ void main() {
 
   test('every difficulty in the bundled asset has a legend row', () {
     final raw = jsonDecode(
-      File('assets/madarao_pistes.geojson').readAsStringSync(),
+      File(kMadarao.pistesAsset).readAsStringSync(),
     ) as Map<String, dynamic>;
     final difficulties = parseResortOverlay(raw).areas
         .map((a) => a.difficulty)

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:yukiai/hatch.dart';
 import 'package:yukiai/pistes.dart';
+import 'package:yukiai/resorts.dart';
 
 const double _lat0 = 36.85;
 const double _lng0 = 138.30;
@@ -126,7 +127,7 @@ void main() {
 
     setUpAll(() {
       final raw = jsonDecode(
-        File('assets/madarao_pistes.geojson').readAsStringSync(),
+        File(kMadarao.pistesAsset).readAsStringSync(),
       ) as Map<String, dynamic>;
       overlay = parseResortOverlay(raw);
       lines = advancedHatchLines(overlay);

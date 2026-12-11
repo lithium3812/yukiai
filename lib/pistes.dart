@@ -4,6 +4,8 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'resorts.dart';
+
 /// Map style and legend label for one or more OSM `piste:difficulty`
 /// values. Shared by the piste fills and the map legend.
 class DifficultyStyle {
@@ -329,8 +331,8 @@ ResortOverlay parseResortOverlay(Map<String, dynamic> geojson) {
   return ResortOverlay(areas: areas, lifts: lifts);
 }
 
-/// Loads the bundled Madarao piste-area/lift overlay.
-Future<ResortOverlay> loadMadaraoOverlay() async {
-  final raw = await rootBundle.loadString('assets/madarao_pistes.geojson');
+/// Loads [resort]'s bundled piste-area/lift overlay.
+Future<ResortOverlay> loadResortOverlay(Resort resort) async {
+  final raw = await rootBundle.loadString(resort.pistesAsset);
   return parseResortOverlay(jsonDecode(raw) as Map<String, dynamic>);
 }

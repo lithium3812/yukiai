@@ -9,6 +9,7 @@ import 'package:yukiai/map_page.dart';
 import 'package:yukiai/map_style_tuning.dart';
 import 'package:yukiai/models.dart';
 import 'package:yukiai/pistes.dart';
+import 'package:yukiai/resorts.dart';
 import 'package:yukiai/session_store.dart';
 import 'package:yukiai/terrain_tiles.dart';
 
@@ -45,12 +46,14 @@ Future<void> _pumpMapPage(WidgetTester tester, {bool? devPanel}) async {
   final page = devPanel == null
       ? GroupMapPage(
           session: session,
+          resort: kMadarao,
           api: _OfflineApi(),
           store: SessionStore(),
           onSessionEnded: () {},
         )
       : GroupMapPage(
           session: session,
+          resort: kMadarao,
           api: _OfflineApi(),
           store: SessionStore(),
           onSessionEnded: () {},

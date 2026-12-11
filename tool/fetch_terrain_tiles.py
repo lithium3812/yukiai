@@ -14,7 +14,7 @@ not recursive) under:
     assets/terrain/madarao_hillshade/{z}-{x}-{y}.webp
 
 The bundled coverage (zoom -> x/y ranges) must stay in sync with
-lib/terrain_tiles.dart (kBundledHillshadeRanges).
+lib/resorts.dart (kMadarao.hillshade ranges).
 """
 import io
 import math
