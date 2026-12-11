@@ -9,3 +9,14 @@ String? extractInviteToken(String input) {
   final match = _tokenPattern.firstMatch(input.trim());
   return match?.group(0);
 }
+
+/// The text copied by the "copy invite code" button. With a
+/// [resortName] it reads `Yukiaiのグループ招待コード（斑尾高原）：CODE`.
+///
+/// Everything before the code must stay free of 12+ character ASCII
+/// alphanumeric runs, because [extractInviteToken] takes the first one
+/// (test/invite_test.dart pins this for every registry resort).
+String inviteCopyText(String token, {String? resortName}) {
+  final resort = resortName == null ? '' : '（$resortName）';
+  return 'Yukiaiのグループ招待コード$resort：$token';
+}

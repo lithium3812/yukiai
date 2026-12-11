@@ -76,6 +76,20 @@ Map<String, dynamic> positionParams(
   'p_recorded_at': recordedAt.toUtc().toIso8601String(),
 };
 
+/// RPC parameters for create_group. [resortId] must be a registry id
+/// with a seed row in `public.resorts` (migration 005); the server
+/// answers `unknown_resort` otherwise.
+Map<String, dynamic> createGroupParams(
+  String name, {
+  required String deviceId,
+  required String resortId,
+}) => {
+  'p_name': name,
+  // ADR-005: anonymous device ID for repeat-usage measurement.
+  'p_device_id': deviceId,
+  'p_resort_id': resortId,
+};
+
 /// Thin wrapper over the Supabase RPC functions that make up the
 /// backend contract. All data access goes through here.
 class MeetupApi {
@@ -106,12 +120,17 @@ class MeetupApi {
     throw const ApiException('network');
   }
 
-  Future<Session> createGroup(String name) async {
-    final result = await _call('create_group', {
-      'p_name': name,
-      // ADR-005: anonymous device ID for repeat-usage measurement.
-      'p_device_id': await _deviceIdStore.getOrCreate(),
-    });
+  /// Creates a group at [resortId]. Requires migration 005 on the
+  /// server (the 3-argument create_group).
+  Future<Session> createGroup(String name, String resortId) async {
+    final result = await _call(
+      'create_group',
+      createGroupParams(
+        name,
+        deviceId: await _deviceIdStore.getOrCreate(),
+        resortId: resortId,
+      ),
+    );
     return Session.fromRpcResult(result, name: name);
   }
 

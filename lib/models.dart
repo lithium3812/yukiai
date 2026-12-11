@@ -1,5 +1,7 @@
 import 'package:latlong2/latlong.dart';
 
+import 'resorts.dart';
+
 /// The fixed set of one-tap canned messages (MVP spec). Code 6 is the
 /// "come here" call and is shown prominently in the UI.
 const Map<int, String> kCannedMessages = {
@@ -26,6 +28,7 @@ class Session {
     required this.memberId,
     required this.memberToken,
     required this.expiresAt,
+    this.resortId = kDefaultResortId,
   });
 
   final String name;
@@ -34,6 +37,12 @@ class Session {
   final String memberId;
   final String memberToken;
   final DateTime expiresAt;
+
+  /// The group's resort (`groups.resort_id`, migration 005). Sessions
+  /// saved by builds before R3, and RPC results without the key, default
+  /// to [kDefaultResortId]. May be an id this build does not know (a
+  /// group created by a newer build); resolve it with `resortById`.
+  final String resortId;
 
   bool isExpiredAt(DateTime now) => !expiresAt.isAfter(now);
 
@@ -49,6 +58,7 @@ class Session {
       memberId: json['member_id'] as String,
       memberToken: json['member_token'] as String,
       expiresAt: DateTime.parse(json['expires_at'] as String),
+      resortId: json['resort_id'] as String? ?? kDefaultResortId,
     );
   }
 
@@ -59,6 +69,7 @@ class Session {
     'member_id': memberId,
     'member_token': memberToken,
     'expires_at': expiresAt.toIso8601String(),
+    'resort_id': resortId,
   };
 
   factory Session.fromJson(Map<String, dynamic> json) {
@@ -69,6 +80,7 @@ class Session {
       memberId: json['member_id'] as String,
       memberToken: json['member_token'] as String,
       expiresAt: DateTime.parse(json['expires_at'] as String),
+      resortId: json['resort_id'] as String? ?? kDefaultResortId,
     );
   }
 }
@@ -175,6 +187,7 @@ class GroupState {
     required this.groupId,
     required this.groupToken,
     required this.expiresAt,
+    this.resortId = kDefaultResortId,
     required this.myMemberId,
     required this.iAmHost,
     required this.members,
@@ -185,6 +198,12 @@ class GroupState {
   final String groupId;
   final String groupToken;
   final DateTime expiresAt;
+
+  /// The group's resort as the server reports it; [kDefaultResortId]
+  /// when absent (pre-migration-005 server). The map follows
+  /// `Session.resortId`; this is informational.
+  final String resortId;
+
   final String myMemberId;
   final bool iAmHost;
   final List<MemberState> members;
@@ -206,6 +225,7 @@ class GroupState {
       groupId: json['group_id'] as String,
       groupToken: json['group_token'] as String,
       expiresAt: DateTime.parse(json['expires_at'] as String),
+      resortId: json['resort_id'] as String? ?? kDefaultResortId,
       myMemberId: me['member_id'] as String,
       iAmHost: me['is_host'] as bool? ?? false,
       members: [

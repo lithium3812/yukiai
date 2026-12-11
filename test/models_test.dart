@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:yukiai/models.dart';
+import 'package:yukiai/resorts.dart';
 
 import 'get_state_fixture.dart';
 
@@ -65,6 +66,19 @@ void main() {
       expect(message.createdAt, serverInstant);
     });
 
+    test('fixture without resort_id defaults to madarao', () {
+      // Captured before migration 005, so it has no resort_id.
+      expect(getStateFixture().containsKey('resort_id'), isFalse);
+      expect(state.resortId, 'madarao');
+    });
+
+    test('parses resort_id when present', () {
+      final withResort = GroupState.fromJson(
+        getStateFixture()..['resort_id'] = 'hakuba_x',
+      );
+      expect(withResort.resortId, 'hakuba_x');
+    });
+
     test('null meeting pin parses as null', () {
       final noPin = GroupState.fromJson({
         'group_id': 'g1',
@@ -95,6 +109,46 @@ void main() {
       expect(restored.memberToken, 'secret-token');
       expect(restored.name, 'けんいち');
       expect(restored.expiresAt, session.expiresAt);
+      expect(restored.resortId, 'madarao');
+    });
+
+    test('fromRpcResult reads resort_id and toJson persists it', () {
+      final session = Session.fromRpcResult({
+        'group_id': 'g1',
+        'group_token': 'Ab3dEf6hJk12',
+        'member_id': 'm1',
+        'member_token': 'secret-token',
+        'expires_at': '2026-12-16T05:00:00+09:00',
+        'resort_id': 'hakuba_x',
+      }, name: 'けんいち');
+      expect(session.resortId, 'hakuba_x');
+      expect(session.toJson()['resort_id'], 'hakuba_x');
+      expect(Session.fromJson(session.toJson()).resortId, 'hakuba_x');
+    });
+
+    test('fromRpcResult without resort_id defaults to madarao', () {
+      final session = Session.fromRpcResult({
+        'group_id': 'g1',
+        'group_token': 'Ab3dEf6hJk12',
+        'member_id': 'm1',
+        'member_token': 'secret-token',
+        'expires_at': '2026-12-16T05:00:00+09:00',
+      }, name: 'けんいち');
+      expect(session.resortId, 'madarao');
+    });
+
+    test('a session saved by a pre-R3 build restores as madarao', () {
+      // Exactly the keys the old toJson wrote: no resort_id.
+      final legacy = Session.fromJson({
+        'name': 'けんいち',
+        'group_id': 'g1',
+        'group_token': 'Ab3dEf6hJk12',
+        'member_id': 'm1',
+        'member_token': 'secret-token',
+        'expires_at': '2026-12-15T20:00:00.000Z',
+      });
+      expect(legacy.resortId, kDefaultResortId);
+      expect(legacy.groupToken, 'Ab3dEf6hJk12');
     });
 
     test('isExpiredAt honours the expiry instant', () {

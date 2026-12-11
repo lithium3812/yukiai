@@ -99,8 +99,9 @@ class _SessionGateState extends State<SessionGate> {
     return GroupMapPage(
       key: ValueKey(session.memberToken),
       session: session,
-      // R1: always Madarao; R3 resolves the group's resort.
-      resort: kMadarao,
+      // Null for a resort this build does not know (created by a newer
+      // build); the page then offers to leave and shows a degraded map.
+      resort: resortById(session.resortId),
       api: widget.api,
       store: widget.store,
       onSessionEnded: _onSessionEnded,

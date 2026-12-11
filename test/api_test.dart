@@ -68,6 +68,13 @@ void main() {
     );
   });
 
+  test('createGroupParams sends p_resort_id with name and device id', () {
+    expect(
+      createGroupParams('けんいち', deviceId: 'dev-uuid', resortId: 'madarao'),
+      {'p_name': 'けんいち', 'p_device_id': 'dev-uuid', 'p_resort_id': 'madarao'},
+    );
+  });
+
   group('positionParams', () {
     test('sends the fix time as a UTC ISO-8601 p_recorded_at', () {
       // 10:05 JST expressed as UTC.

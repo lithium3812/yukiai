@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'api.dart';
 import 'invite.dart';
 import 'models.dart';
+import 'resorts.dart';
 import 'session_store.dart';
 
 /// Entry screen: create a day group, or join one with an invite token.
@@ -70,7 +71,9 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  Future<void> _createGroup() => _run(() => widget.api.createGroup(_name));
+  // One resort today, so no picker yet (plan R4a adds it at >= 2).
+  Future<void> _createGroup() =>
+      _run(() => widget.api.createGroup(_name, kResorts.first.id));
 
   Future<void> _joinGroup() async {
     final token = extractInviteToken(_tokenController.text);

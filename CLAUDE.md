@@ -34,6 +34,7 @@ Single test file: `flutter test test/<name>_test.dart`. CI (GitHub Actions) runs
 
 - **No personal data.** No names, emails, accounts, or advertising IDs. The only identifier is a random UUID generated on-device (`lib/device_id.dart`); it resets on reinstall.
 - **Groups end automatically the next morning (05:00 JST).** Expiry is computed server-side in `create_group`.
+- **A group carries its resort; joiners never choose one.** `groups.resort_id` (FK to `public.resorts`, migration 005) is set by `create_group(p_resort_id)` and returned by `create_group`/`join_group`/`get_state`; the client stores it as `Session.resortId` (missing → `madarao`) and the map shows `resortById(session.resortId)`. The invite stays the bare 12-character code. A resort id unknown to the build shows an "update the app" dialog (leave/keep) and a degraded map without overlay or bounds. A new registry resort needs a seed row in `public.resorts` before a build that can create groups there ships.
 - **Secrets stay out of this repo.** If a task seems to need a service_role key, a personal access token, or any other secret committed, stop and ask the user instead of working around it. (The publishable key in `lib/config.dart` is public by design and is the exception.)
 - Supabase-specific constraints (RPC-only access, 30-day position-history deletion, statistics-only B2B sharing) live in `.claude/rules/supabase.md`, which loads automatically when you work on `supabase/**`, `lib/api.dart`, or `lib/config.dart`.
 

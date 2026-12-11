@@ -12,6 +12,7 @@ class Resort {
   const Resort({
     required this.id,
     required this.name,
+    required this.shortName,
     required this.center,
     required this.cameraBounds,
     required this.initialZoom,
@@ -26,6 +27,11 @@ class Resort {
 
   /// Display name (Japanese).
   final String name;
+
+  /// Short display name for inline text such as the copied invite
+  /// (Japanese, matches `public.resorts.name`). Must contain no ASCII
+  /// alphanumeric run of 12+ characters (see `inviteCopyText`).
+  final String shortName;
 
   /// Initial camera centre.
   final LatLng center;
@@ -52,6 +58,7 @@ class Resort {
 final Resort kMadarao = Resort(
   id: 'madarao',
   name: '斑尾高原（斑尾・タングラム）',
+  shortName: '斑尾高原',
   center: const LatLng(36.8536, 138.2850),
   // Covers both ski areas (Madarao and the Tangram side; OSM
   // pistes/lifts span 36.841–36.857 N, 138.255–138.290 E), the Madarao

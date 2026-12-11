@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
 import 'freshness.dart';
+import 'invite.dart';
 import 'hatch.dart';
 import 'lift_direction.dart';
 import 'lift_labels.dart';
@@ -20,6 +21,12 @@ import 'resorts.dart';
 import 'send_decision.dart';
 import 'session_store.dart';
 import 'terrain_tiles.dart';
+
+/// Unknown-resort map (plan Q5): opens over central Honshu, then moves
+/// to the first member position at [kDegradedMapZoom].
+const LatLng kDegradedMapCenter = LatLng(36.2, 138.25);
+const double kDegradedMapInitialZoom = 6;
+const double kDegradedMapZoom = 14;
 
 /// The live group map: member pins with freshness, piste overlay,
 /// meeting pin, canned messages and member management.
@@ -36,8 +43,12 @@ class GroupMapPage extends StatefulWidget {
 
   final Session session;
 
-  /// Resort whose map, camera bounds and data packs are shown.
-  final Resort resort;
+  /// Resort whose map, camera bounds and data packs are shown. Null
+  /// when the group's resort is unknown to this build (plan Q5): the
+  /// page asks the user to update (leave or keep), and shows a degraded
+  /// map with no overlay, no hillshade and no camera bounds, centred on
+  /// the group's first member position.
+  final Resort? resort;
 
   final MeetupApi api;
   final SessionStore store;
@@ -94,11 +105,33 @@ class _GroupMapPageState extends State<GroupMapPage>
 
   Set<String> _seenMessageIds = {};
 
+  /// Unknown-resort mode only: whether the camera has been moved to a
+  /// member position yet.
+  bool _degradedCentred = false;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    loadResortOverlay(widget.resort).then((overlay) {
+    final resort = widget.resort;
+    if (resort == null) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _showUnknownResortDialog(),
+      );
+    } else {
+      _loadOverlay(resort);
+    }
+    _refresh();
+    _startLocation();
+    _refreshTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      _refresh();
+      _trySend(); // retry a fix that failed to send (e.g. was offline)
+      _heartbeat(); // stationary: no new fixes arrive from the stream
+    });
+  }
+
+  void _loadOverlay(Resort resort) {
+    loadResortOverlay(resort).then((overlay) {
       final hatch = advancedHatchLines(
         overlay,
         spacingMeters: _tuning.hatchSpacingMeters,
@@ -110,13 +143,43 @@ class _GroupMapPageState extends State<GroupMapPage>
         });
       }
     });
-    _refresh();
-    _startLocation();
-    _refreshTimer = Timer.periodic(const Duration(seconds: 20), (_) {
-      _refresh();
-      _trySend(); // retry a fix that failed to send (e.g. was offline)
-      _heartbeat(); // stationary: no new fixes arrive from the stream
-    });
+  }
+
+  /// Plan Q5: the group was created at a resort this build cannot show.
+  Future<void> _showUnknownResortDialog() async {
+    if (!mounted || _sessionEnded) return;
+    final leave = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        key: const ValueKey('unknown-resort-dialog'),
+        content: const Text('このグループのスキー場はこのアプリでは表示できません。アプリを更新してください'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('このまま使う'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('グループを抜ける'),
+          ),
+        ],
+      ),
+    );
+    if (leave == true) await _leave(closeSheet: false);
+  }
+
+  /// Unknown-resort mode: there are no resort bounds or centre, so move
+  /// the camera to the first member with a position, once.
+  void _centreDegradedMap(GroupState state) {
+    if (widget.resort != null || _degradedCentred) return;
+    for (final m in state.members) {
+      final position = m.position;
+      if (position == null) continue;
+      _degradedCentred = true;
+      _mapController.move(position, kDegradedMapZoom);
+      return;
+    }
   }
 
   @override
@@ -155,6 +218,7 @@ class _GroupMapPageState extends State<GroupMapPage>
         _state = state;
         _loading = false;
       });
+      _centreDegradedMap(state);
       _refreshFailing = false;
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -575,7 +639,10 @@ class _GroupMapPageState extends State<GroupMapPage>
                             onPressed: () async {
                               await Clipboard.setData(
                                 ClipboardData(
-                                  text: 'Yukiaiのグループ招待コード：${state.groupToken}',
+                                  text: inviteCopyText(
+                                    state.groupToken,
+                                    resortName: widget.resort?.shortName,
+                                  ),
                                 ),
                               );
                               if (sheetContext.mounted) {
@@ -703,6 +770,12 @@ class _GroupMapPageState extends State<GroupMapPage>
       ),
     );
     if (ok != true) return;
+    await _leave(closeSheet: true);
+  }
+
+  /// Leaves the group (locally regardless of the server result).
+  /// [closeSheet]: called from the members sheet, which is then popped.
+  Future<void> _leave({required bool closeSheet}) async {
     try {
       await widget.api.leaveGroup(widget.session.memberToken);
     } on ApiException {
@@ -711,7 +784,7 @@ class _GroupMapPageState extends State<GroupMapPage>
     if (_sessionEnded) return;
     _sessionEnded = true;
     await widget.store.clearSession();
-    if (mounted) Navigator.of(context).pop();
+    if (closeSheet && mounted) Navigator.of(context).pop();
     widget.onSessionEnded();
   }
 
@@ -799,7 +872,8 @@ class _GroupMapPageState extends State<GroupMapPage>
     final now = DateTime.now();
     final state = _state;
     final pin = state?.meetingPin;
-    final hillshade = widget.resort.hillshade;
+    final resort = widget.resort;
+    final hillshade = resort?.hillshade;
     return Scaffold(
       appBar: AppBar(
         title: const Text('合流マップ'),
@@ -815,16 +889,24 @@ class _GroupMapPageState extends State<GroupMapPage>
         children: [
           FlutterMap(
             mapController: _mapController,
-            options: MapOptions(
-              // ADR-009: camera held inside the resort's bounds.
-              initialCenter: widget.resort.center,
-              initialZoom: widget.resort.initialZoom,
-              minZoom: widget.resort.minZoom,
-              cameraConstraint: CameraConstraint.containCenter(
-                bounds: widget.resort.cameraBounds,
-              ),
-              onLongPress: _onLongPress,
-            ),
+            options: resort == null
+                // Unknown resort (plan Q5): no bounds; recentred on the
+                // first member position once get_state answers.
+                ? MapOptions(
+                    initialCenter: kDegradedMapCenter,
+                    initialZoom: kDegradedMapInitialZoom,
+                    onLongPress: _onLongPress,
+                  )
+                : MapOptions(
+                    // ADR-009: camera held inside the resort's bounds.
+                    initialCenter: resort.center,
+                    initialZoom: resort.initialZoom,
+                    minZoom: resort.minZoom,
+                    cameraConstraint: CameraConstraint.containCenter(
+                      bounds: resort.cameraBounds,
+                    ),
+                    onLongPress: _onLongPress,
+                  ),
             children: [
               TileLayer(
                 // GSI blank map (白地図, ADR-012). GSI serves it only
