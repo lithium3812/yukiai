@@ -21,6 +21,10 @@ create table if not exists public.resorts (
 insert into public.resorts (id, name)
 values ('madarao', '斑尾高原')
 on conflict (id) do nothing;
+-- migration-006-resort-shiga_kogen.sql
+insert into public.resorts (id, name)
+values ('shiga_kogen', '志賀高原')
+on conflict (id) do nothing;
 
 create table if not exists public.groups (
   id uuid primary key default gen_random_uuid(),
