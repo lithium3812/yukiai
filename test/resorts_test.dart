@@ -20,6 +20,10 @@ void main() {
       expect(kResorts, contains(kMadarao));
     });
 
+    test('has Madarao and Shiga Kogen, in picker order (Shiga plan G7)', () {
+      expect(kResorts, [kMadarao, kShigaKogen]);
+    });
+
     test('ids are unique and slug-shaped (same rule as the DB check)', () {
       final ids = [for (final r in kResorts) r.id];
       expect(ids.toSet(), hasLength(ids.length));
@@ -110,6 +114,34 @@ void main() {
     test('asset paths keep the existing names', () {
       expect(kMadarao.pistesAsset, 'assets/madarao_pistes.geojson');
       expect(kMadarao.hillshade!.directory, 'assets/terrain/madarao_hillshade');
+    });
+  });
+
+  group('Shiga Kogen entry (Shiga plan §2 option B, step G7)', () {
+    test('centre, bounds and zooms are the curated values', () {
+      expect(kShigaKogen.id, 'shiga_kogen');
+      expect(kShigaKogen.shortName, '志賀高原');
+      expect(kShigaKogen.center.latitude, 36.737);
+      expect(kShigaKogen.center.longitude, 138.512);
+      expect(kShigaKogen.cameraBounds.south, 36.707);
+      expect(kShigaKogen.cameraBounds.west, 138.477);
+      expect(kShigaKogen.cameraBounds.north, 36.786);
+      expect(kShigaKogen.cameraBounds.east, 138.541);
+      expect(kShigaKogen.initialZoom, 13.5);
+      expect(kShigaKogen.minZoom, 13);
+    });
+
+    test('min zoom matches the lowest hillshade zoom', () {
+      expect(kShigaKogen.minZoom, kShigaKogen.hillshade!.minZoom);
+    });
+
+    test('name and asset paths are the curated values', () {
+      expect(kShigaKogen.name, '志賀高原（中央・焼額山・奥志賀）');
+      expect(kShigaKogen.pistesAsset, 'assets/shiga_kogen_pistes.geojson');
+      expect(
+        kShigaKogen.hillshade!.directory,
+        'assets/terrain/shiga_kogen_hillshade',
+      );
     });
   });
 }

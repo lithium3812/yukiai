@@ -87,8 +87,45 @@ final Resort kMadarao = Resort(
   ),
 );
 
+/// Shiga Kogen, central + Yakebitai + Okushiga — the 15-area
+/// ski-connected cluster (Shiga plan §2 option B; ADR-015: one registry
+/// entry per ski-connected cluster). Kumanoyu/Yokoteyama/Shibutoge are a
+/// separate network and not included.
+final Resort kShigaKogen = Resort(
+  id: 'shiga_kogen',
+  name: '志賀高原（中央・焼額山・奥志賀）',
+  shortName: '志賀高原',
+  // Ichinose, roughly the middle of the cluster and its main village.
+  center: const LatLng(36.737, 138.512),
+  // The 15 area polygons span 36.712–36.781 N, 138.483–138.535 E
+  // (7.7 × 4.6 km), plus ~500 m of margin: Hasuike bus terminal, the
+  // Hoppo and Ichinose villages, the Prince hotels and the Okushiga
+  // gondola base.
+  cameraBounds: LatLngBounds(
+    const LatLng(36.707, 138.477), // south-west
+    const LatLng(36.786, 138.541), // north-east
+  ),
+  // At 14 a phone shows ~3 × 6.5 km, so the 4.6 km-wide cluster does not
+  // fit across from any centre; 13.5 shows most of it at once.
+  initialZoom: 13.5,
+  // Same as Madarao (ADR-009): the cluster fits at 13, which is also the
+  // lowest zoom of the bundled hillshade pack.
+  minZoom: 13,
+  pistesAsset: 'assets/shiga_kogen_pistes.geojson',
+  // Pack bbox: lat 36.66–36.84, lon 138.42–138.60. Keep in sync with
+  // tool/resorts.json (checked by test/resort_config_test.dart).
+  hillshade: const HillshadePack(
+    directory: 'assets/terrain/shiga_kogen_hillshade',
+    ranges: [
+      TileRange(zoom: 13, minX: 7245, maxX: 7249, minY: 3193, maxY: 3198),
+      TileRange(zoom: 14, minX: 14491, maxX: 14499, minY: 6386, maxY: 6396),
+      TileRange(zoom: 15, minX: 28983, maxX: 28999, minY: 12772, maxY: 12792),
+    ],
+  ),
+);
+
 /// Every resort this build knows, in picker order.
-final List<Resort> kResorts = [kMadarao];
+final List<Resort> kResorts = [kMadarao, kShigaKogen];
 
 /// Resort assumed for legacy groups and sessions that carry no resort.
 const String kDefaultResortId = 'madarao';

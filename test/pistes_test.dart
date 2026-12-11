@@ -424,28 +424,115 @@ void main() {
     });
   });
 
-  group('bundled Madarao asset', () {
+  // Checks that hold for every bundled resort pack. Per-resort pins
+  // (Madarao's 14 named, DEM-oriented chair lifts) stay in their own
+  // group below.
+  for (final resort in kResorts) {
+    group('bundled ${resort.id} asset', () {
+      late ResortOverlay overlay;
+      late Map<String, dynamic> raw;
+
+      setUpAll(() {
+        raw = jsonDecode(
+          File(resort.pistesAsset).readAsStringSync(),
+        ) as Map<String, dynamic>;
+        overlay = parseResortOverlay(raw);
+      });
+
+      test('has piste areas, no piste LineStrings, and valid lifts', () {
+        expect(overlay.areas, isNotEmpty);
+        for (final feature in raw['features'] as List) {
+          final kind = (feature['properties'] as Map)['kind'];
+          final type = (feature['geometry'] as Map)['type'];
+          if (kind == 'piste') expect(type, isNot('LineString'));
+        }
+        expect(overlay.lifts, isNotEmpty);
+        for (final lift in overlay.lifts) {
+          expect(lift.points.length, greaterThanOrEqualTo(2));
+        }
+      });
+
+      test('every lift type is one the generator policy includes', () {
+        // ADR-013 addendum (2026-12-11): tool/resorts.json defaults list
+        // the included aerialway types, and a resort entry may override
+        // them (key by key, as tool/resort_config.py policy() does); the
+        // asset must stay within the resolved list.
+        final config = jsonDecode(
+          File('tool/resorts.json').readAsStringSync(),
+        ) as Map<String, dynamic>;
+        final defaults = [
+          for (final t
+              in (config['defaults'] as Map)['lifts']['aerialway'] as List)
+            t as String,
+        ];
+        expect(
+          defaults,
+          containsAll(['chair_lift', 'gondola', 'cable_car', 'mixed_lift']),
+        );
+        final entry = (config['resorts'] as List)
+            .cast<Map<String, dynamic>>()
+            .singleWhere((r) => r['id'] == resort.id);
+        final override = (entry['lifts'] as Map?)?['aerialway'] as List?;
+        final included = override == null
+            ? defaults
+            : [for (final t in override) t as String];
+        for (final lift in overlay.lifts) {
+          expect(included, contains(lift.aerialway), reason: '${lift.name}');
+        }
+      });
+
+      test('every lift has a valid direction_source; DEM lifts rise', () {
+        // ADR-014 / plan step D5: the generator records how it oriented
+        // each lift. Where the DEM decided, the top must be higher.
+        for (final lift in overlay.lifts) {
+          expect(
+            lift.directionSource,
+            isIn(const ['dem', 'osm_station', 'osm_order']),
+            reason: lift.name,
+          );
+          if (lift.directionSource == 'dem') {
+            expect(lift.eleBottom, isNotNull, reason: lift.name);
+            expect(lift.eleTop, isNotNull, reason: lift.name);
+            expect(
+              lift.eleTop!,
+              greaterThan(lift.eleBottom!),
+              reason: '${lift.name} rise',
+            );
+          }
+        }
+      });
+
+      test('liftBottomStationPoints gives exactly one station per lift', () {
+        final stations = liftBottomStationPoints(overlay);
+        expect(stations, hasLength(overlay.lifts.length));
+        for (var i = 0; i < overlay.lifts.length; i++) {
+          expect(stations[i], overlay.lifts[i].points.first);
+        }
+      });
+
+      test('everything lies inside the ADR-009 camera bounds', () {
+        expect(resort.cameraBounds.contains(resort.center), isTrue);
+        final points = [
+          for (final area in overlay.areas)
+            for (final ring in area.outers) ...ring,
+          for (final lift in overlay.lifts) ...lift.points,
+        ];
+        expect(points, isNotEmpty);
+        for (final p in points) {
+          expect(resort.cameraBounds.contains(p), isTrue, reason: '$p');
+        }
+      });
+    });
+  }
+
+  group('bundled Madarao asset (pins)', () {
     late ResortOverlay overlay;
-    late Map<String, dynamic> raw;
 
     setUpAll(() {
-      raw = jsonDecode(
-        File(kMadarao.pistesAsset).readAsStringSync(),
-      ) as Map<String, dynamic>;
-      overlay = parseResortOverlay(raw);
-    });
-
-    test('has piste areas, no piste LineStrings, and valid lifts', () {
-      expect(overlay.areas, isNotEmpty);
-      for (final feature in raw['features'] as List) {
-        final kind = (feature['properties'] as Map)['kind'];
-        final type = (feature['geometry'] as Map)['type'];
-        if (kind == 'piste') expect(type, isNot('LineString'));
-      }
-      expect(overlay.lifts, isNotEmpty);
-      for (final lift in overlay.lifts) {
-        expect(lift.points.length, greaterThanOrEqualTo(2));
-      }
+      overlay = parseResortOverlay(
+        jsonDecode(File(kMadarao.pistesAsset).readAsStringSync())
+            as Map<String, dynamic>,
+      );
     });
 
     test('every lift has a label and labels are unique', () {
@@ -457,34 +544,9 @@ void main() {
       expect(labels, contains('No.2'));
     });
 
-    test('every lift type is one the generator policy includes', () {
-      // ADR-013 addendum (2026-12-11): tool/resorts.json defaults list
-      // the included aerialway types. The asset must carry the type and
-      // stay within that set (Madarao today: 14 chair_lift).
-      final config = jsonDecode(
-        File('tool/resorts.json').readAsStringSync(),
-      ) as Map<String, dynamic>;
-      final included = [
-        for (final t
-            in (config['defaults'] as Map)['lifts']['aerialway'] as List)
-          t as String,
-      ];
-      expect(
-        included,
-        containsAll(['chair_lift', 'gondola', 'cable_car', 'mixed_lift']),
-      );
-      for (final lift in overlay.lifts) {
-        expect(included, contains(lift.aerialway), reason: '${lift.name}');
-      }
+    test('every lift is a chair lift', () {
+      // Madarao today: 14 chair_lift (the policy check is generic above).
       expect(overlay.lifts.map((l) => l.aerialway), everyElement('chair_lift'));
-    });
-
-    test('liftBottomStationPoints gives exactly one station per lift', () {
-      final stations = liftBottomStationPoints(overlay);
-      expect(stations, hasLength(overlay.lifts.length));
-      for (var i = 0; i < overlay.lifts.length; i++) {
-        expect(stations[i], overlay.lifts[i].points.first);
-      }
     });
 
     test('bottom/top match the OSM station tags for spot-check lifts', () {
@@ -541,18 +603,33 @@ void main() {
         );
       }
     });
+  });
 
-    test('everything lies inside the ADR-009 camera bounds', () {
-      expect(kMadarao.cameraBounds.contains(kMadarao.center), isTrue);
-      final points = [
-        for (final area in overlay.areas)
-          for (final ring in area.outers) ...ring,
-        for (final lift in overlay.lifts) ...lift.points,
-      ];
-      expect(points, isNotEmpty);
-      for (final p in points) {
-        expect(kMadarao.cameraBounds.contains(p), isTrue, reason: '$p');
+  group('bundled Shiga Kogen asset (pins)', () {
+    late ResortOverlay overlay;
+
+    setUpAll(() {
+      overlay = parseResortOverlay(
+        jsonDecode(File(kShigaKogen.pistesAsset).readAsStringSync())
+            as Map<String, dynamic>,
+      );
+    });
+
+    test('35 lifts: 34 DEM-oriented, 1 OSM-order fallback', () {
+      // Pins today's breakdown (step G7). The one fallback is
+      // 一の瀬ダイヤモンドペア, too flat for the DEM to decide (1613 m vs
+      // 1619 m), so it keeps OSM way order. If a regeneration changes
+      // this, re-check the lift's direction against the official map.
+      expect(overlay.lifts, hasLength(35));
+      final bySource = <String?, int>{};
+      for (final lift in overlay.lifts) {
+        bySource[lift.directionSource] =
+            (bySource[lift.directionSource] ?? 0) + 1;
       }
+      expect(bySource, {'dem': 34, 'osm_order': 1});
+      final fallback =
+          overlay.lifts.singleWhere((l) => l.directionSource != 'dem');
+      expect(fallback.name, '一の瀬ダイヤモンドペア');
     });
   });
 }

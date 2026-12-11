@@ -104,6 +104,17 @@ void main() {
     expect(await SessionStore().loadLastResortId(), 'madarao');
   });
 
+  testWidgets('default registry (Madarao + Shiga Kogen) shows the picker', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await _pumpHome(tester, _RecordingApi());
+
+    expect(kResorts, hasLength(2));
+    expect(_picker, findsOneWidget);
+    expect(find.text('スキー場：${kMadarao.shortName}'), findsOneWidget);
+  });
+
   testWidgets('2 resorts: picker shown, pre-filled with the first entry '
       'when nothing was used before', (tester) async {
     SharedPreferences.setMockInitialValues({});

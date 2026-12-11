@@ -66,6 +66,8 @@ flutter:
   assets:
     - assets/madarao_pistes.geojson
     - assets/terrain/madarao_hillshade/
+    - assets/shiga_kogen_pistes.geojson
+    - assets/terrain/shiga_kogen_hillshade/
 
   # To add assets to your application, add an assets section, like this:
   # assets:
