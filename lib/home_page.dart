@@ -13,11 +13,17 @@ class HomePage extends StatefulWidget {
     required this.api,
     required this.store,
     required this.onJoined,
+    this.resorts,
   });
 
   final MeetupApi api;
   final SessionStore store;
   final ValueChanged<Session> onJoined;
+
+  /// Resorts offered when creating a group; defaults to [kResorts].
+  /// Injectable so the multi-resort picker can be widget-tested before
+  /// a second resort exists.
+  final List<Resort>? resorts;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -28,9 +34,29 @@ class _HomePageState extends State<HomePage> {
   final _tokenController = TextEditingController();
   bool _busy = false;
 
+  List<Resort> get _resorts => widget.resorts ?? kResorts;
+
+  /// Resort the next created group is placed at. Pre-filled from
+  /// `last_resort_id` if this build knows it, else the first entry
+  /// (plan §2.2; the GPS pre-fill is R4b).
+  late Resort _resort = _resorts.first;
+
+  /// Set once the user picks a resort, so a late pre-fill never
+  /// overrides their choice.
+  bool _resortPicked = false;
+
   @override
   void initState() {
     super.initState();
+    widget.store.loadLastResortId().then((id) {
+      if (id == null || !mounted || _resortPicked) return;
+      for (final resort in _resorts) {
+        if (resort.id == id) {
+          setState(() => _resort = resort);
+          return;
+        }
+      }
+    });
     widget.store.loadLastName().then((name) {
       if (name != null && mounted && _nameController.text.isEmpty) {
         _nameController.text = name;
@@ -49,9 +75,8 @@ class _HomePageState extends State<HomePage> {
 
   void _showError(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _run(Future<Session> Function() action) async {
@@ -63,6 +88,7 @@ class _HomePageState extends State<HomePage> {
     try {
       final session = await action();
       await widget.store.saveSession(session);
+      await widget.store.saveLastResortId(session.resortId);
       if (mounted) widget.onJoined(session);
     } on ApiException catch (e) {
       _showError(e.friendlyMessage);
@@ -71,9 +97,36 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  // One resort today, so no picker yet (plan R4a adds it at >= 2).
   Future<void> _createGroup() =>
-      _run(() => widget.api.createGroup(_name, kResorts.first.id));
+      _run(() => widget.api.createGroup(_name, _resort.id));
+
+  Future<void> _pickResort() async {
+    final picked = await showModalBottomSheet<Resort>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: ListView(
+          key: const ValueKey('resort-picker-sheet'),
+          shrinkWrap: true,
+          children: [
+            for (final resort in _resorts)
+              ListTile(
+                title: Text(resort.name),
+                trailing: resort.id == _resort.id
+                    ? const Icon(Icons.check)
+                    : null,
+                onTap: () => Navigator.of(context).pop(resort),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _resort = picked;
+        _resortPicked = true;
+      });
+    }
+  }
 
   Future<void> _joinGroup() async {
     final token = extractInviteToken(_tokenController.text);
@@ -110,6 +163,23 @@ class _HomePageState extends State<HomePage> {
           const SizedBox(height: 8),
           const Text('作った人がホストになります。招待コードを友達に送ってください。'),
           const SizedBox(height: 12),
+          // Plan §2.2: only shown once there is a choice to make.
+          if (_resorts.length > 1) ...[
+            InkWell(
+              key: const ValueKey('resort-picker'),
+              onTap: _busy ? null : _pickResort,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(
+                  children: [
+                    Expanded(child: Text('スキー場：${_resort.shortName}')),
+                    const Text('▸ 変更'),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
           FilledButton.icon(
             onPressed: _busy ? null : _createGroup,
             icon: const Icon(Icons.group_add),

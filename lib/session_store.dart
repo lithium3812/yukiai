@@ -10,6 +10,7 @@ class SessionStore {
   static const _sessionKey = 'session';
   static const _nameKey = 'last_name';
   static const _alwaysPromptShownKey = 'always_prompt_shown';
+  static const _lastResortIdKey = 'last_resort_id';
 
   Future<Session?> loadSession() async {
     final prefs = await SharedPreferences.getInstance();
@@ -37,6 +38,19 @@ class SessionStore {
   Future<String?> loadLastName() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getString(_nameKey);
+  }
+
+  /// The resort of the last group created or joined, to pre-fill the
+  /// create-flow picker (multi-resort plan §2.3). May be an id this
+  /// build does not know; callers check it against their registry.
+  Future<String?> loadLastResortId() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_lastResortIdKey);
+  }
+
+  Future<void> saveLastResortId(String resortId) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_lastResortIdKey, resortId);
   }
 
   /// Whether the "always location" upgrade rationale has already been
