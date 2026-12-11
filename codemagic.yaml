@@ -57,34 +57,70 @@ workflows:
       # - latest + 1 is monotonic across both workflows and survives
       #   re-creating a workflow or the Codemagic app.
       # - --all-versions: take the maximum across every marketing version.
-      #   Expired builds are included (the CLI only filters them with
-      #   --expired / --not-expired), so a number is never reused.
+      # - Expired builds are NOT included by default. Observed 2026-12-12:
+      #   with expired builds 101/102 in App Store Connect, the plain
+      #   --all-versions lookup returned 11, so the upload became 12 and
+      #   TestFlight did not offer it over the installed 102. So we query
+      #   both partitions (--expired and --not-expired; the CLI treats them
+      #   as mutually exclusive) and use max(expired, not-expired) + 1.
+      # - Either partition may legitimately be empty (nothing expired yet, or
+      #   everything expired). For an empty partition the CLI logs "Did not
+      #   find latest build for app ..." and exits 0 with empty stdout
+      #   (codemagic-cli-tools 0.73.2); that partition is treated as absent.
+      # - A non-zero exit means an exception (API/auth/CLI error), not an
+      #   empty partition, so it fails the build. Treating it as absent
+      #   would let a transient failure of the --expired query silently
+      #   drop expired 102 and reuse a low number from --not-expired.
+      # - Non-empty output that is not a positive integer (including "0")
+      #   also fails the build, for the same reason. Both partitions absent
+      #   fails the build too. There is no fallback number.
       # - The argument is the numeric Apple ID (APP_STORE_APPLE_ID), not the
       #   bundle ID. Auth comes from the "Yukiai" integration.
-      # - Any lookup failure fails the build; there is no fallback number.
       - name: Build IPA with latest App Store Connect build number + 1
         script: |
           set -euo pipefail
-          # Build number = latest App Store Connect build + 1 (see comment above).
-          # Never fall back to 1 or BUILD_NUMBER: a stale number uploads a
-          # build TestFlight will not offer as an update.
+          # Build number = max(latest expired, latest not-expired) + 1 (see
+          # comment above). Never fall back to 1 or BUILD_NUMBER: a stale
+          # number uploads a build TestFlight will not offer as an update.
           if [ -z "${APP_STORE_APPLE_ID:-}" ]; then
             echo "ERROR: APP_STORE_APPLE_ID is not set" >&2
             exit 1
           fi
-          if ! LATEST=$(app-store-connect get-latest-testflight-build-number \
-              --all-versions "$APP_STORE_APPLE_ID"); then
-            if [ -n "${LATEST:-}" ]; then
-              printf '%s\n' "$LATEST" >&2
+          # Prints the latest build number in one partition (--expired or
+          # --not-expired), or nothing if that partition has no builds (the
+          # CLI exits 0 with empty stdout then). Returns non-zero if the CLI
+          # exits non-zero (API/auth/CLI error) or the output is not a
+          # positive integer.
+          latest_in() {
+            local flag="$1" out
+            if ! out=$(app-store-connect get-latest-testflight-build-number \
+                --all-versions "$flag" "$APP_STORE_APPLE_ID"); then
+              echo "ERROR: lookup $flag exited non-zero (API/auth/CLI error). Output: '${out:-}'" >&2
+              return 1
             fi
-            echo "ERROR: could not read the latest TestFlight build number for app $APP_STORE_APPLE_ID from App Store Connect" >&2
+            if [ -z "$out" ]; then
+              echo "Lookup $flag returned no output; treating partition as absent" >&2
+              return 0
+            fi
+            if ! [[ "$out" =~ ^[0-9]+$ ]] || (( 10#$out == 0 )); then
+              echo "ERROR: lookup $flag returned something that is not a positive integer: '$out'" >&2
+              return 1
+            fi
+            echo $(( 10#$out ))
+          }
+          EXPIRED=$(latest_in --expired)
+          NOT_EXPIRED=$(latest_in --not-expired)
+          echo "Latest expired build number: ${EXPIRED:-none}"
+          echo "Latest not-expired build number: ${NOT_EXPIRED:-none}"
+          if [ -z "$EXPIRED" ] && [ -z "$NOT_EXPIRED" ]; then
+            echo "ERROR: could not read any TestFlight build number (expired or not) for app $APP_STORE_APPLE_ID from App Store Connect" >&2
             exit 1
           fi
-          if ! [[ "$LATEST" =~ ^[0-9]+$ ]] || (( 10#$LATEST == 0 )); then
-            echo "ERROR: latest TestFlight build number is not a positive integer: '$LATEST'" >&2
-            exit 1
+          LATEST=${EXPIRED:-0}
+          if (( ${NOT_EXPIRED:-0} > LATEST )); then
+            LATEST=$NOT_EXPIRED
           fi
-          BUILD_NUM=$(( 10#$LATEST + 1 ))
+          BUILD_NUM=$(( LATEST + 1 ))
           echo "Latest App Store Connect build number: $LATEST"
           echo "Using build number: $BUILD_NUM"
           flutter build ipa --release \
@@ -147,31 +183,53 @@ workflows:
       - name: Run tests
         script: |
           flutter test
-      # Build number: same latest + 1 logic as ios-testflight (see the
-      # comment there); keep the two in sync.
+      # Build number: same max(expired, not-expired) + 1 logic as
+      # ios-testflight (see the comment there); keep the two in sync.
       - name: Build IPA with DEV_PANEL=true
         script: |
           set -euo pipefail
-          # Build number = latest App Store Connect build + 1 (see comment above).
-          # Never fall back to 1 or BUILD_NUMBER: a stale number uploads a
-          # build TestFlight will not offer as an update.
+          # Build number = max(latest expired, latest not-expired) + 1 (see
+          # comment above). Never fall back to 1 or BUILD_NUMBER: a stale
+          # number uploads a build TestFlight will not offer as an update.
           if [ -z "${APP_STORE_APPLE_ID:-}" ]; then
             echo "ERROR: APP_STORE_APPLE_ID is not set" >&2
             exit 1
           fi
-          if ! LATEST=$(app-store-connect get-latest-testflight-build-number \
-              --all-versions "$APP_STORE_APPLE_ID"); then
-            if [ -n "${LATEST:-}" ]; then
-              printf '%s\n' "$LATEST" >&2
+          # Prints the latest build number in one partition (--expired or
+          # --not-expired), or nothing if that partition has no builds (the
+          # CLI exits 0 with empty stdout then). Returns non-zero if the CLI
+          # exits non-zero (API/auth/CLI error) or the output is not a
+          # positive integer.
+          latest_in() {
+            local flag="$1" out
+            if ! out=$(app-store-connect get-latest-testflight-build-number \
+                --all-versions "$flag" "$APP_STORE_APPLE_ID"); then
+              echo "ERROR: lookup $flag exited non-zero (API/auth/CLI error). Output: '${out:-}'" >&2
+              return 1
             fi
-            echo "ERROR: could not read the latest TestFlight build number for app $APP_STORE_APPLE_ID from App Store Connect" >&2
+            if [ -z "$out" ]; then
+              echo "Lookup $flag returned no output; treating partition as absent" >&2
+              return 0
+            fi
+            if ! [[ "$out" =~ ^[0-9]+$ ]] || (( 10#$out == 0 )); then
+              echo "ERROR: lookup $flag returned something that is not a positive integer: '$out'" >&2
+              return 1
+            fi
+            echo $(( 10#$out ))
+          }
+          EXPIRED=$(latest_in --expired)
+          NOT_EXPIRED=$(latest_in --not-expired)
+          echo "Latest expired build number: ${EXPIRED:-none}"
+          echo "Latest not-expired build number: ${NOT_EXPIRED:-none}"
+          if [ -z "$EXPIRED" ] && [ -z "$NOT_EXPIRED" ]; then
+            echo "ERROR: could not read any TestFlight build number (expired or not) for app $APP_STORE_APPLE_ID from App Store Connect" >&2
             exit 1
           fi
-          if ! [[ "$LATEST" =~ ^[0-9]+$ ]] || (( 10#$LATEST == 0 )); then
-            echo "ERROR: latest TestFlight build number is not a positive integer: '$LATEST'" >&2
-            exit 1
+          LATEST=${EXPIRED:-0}
+          if (( ${NOT_EXPIRED:-0} > LATEST )); then
+            LATEST=$NOT_EXPIRED
           fi
-          BUILD_NUM=$(( 10#$LATEST + 1 ))
+          BUILD_NUM=$(( LATEST + 1 ))
           echo "Latest App Store Connect build number: $LATEST"
           echo "Using build number: $BUILD_NUM"
           flutter build ipa --release \
