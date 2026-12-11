@@ -110,6 +110,8 @@ class QaInput:
     registry: Optional[dict]      # {"camera_bounds": (s,w,n,e), "center": (lat, lon)}
     qa_config: dict = field(default_factory=dict)
     to_utm: Any = None            # callable(geom_wgs) -> geom_utm
+    labels_applied: list = field(default_factory=list)  # [{"id", "osm_name", "label"}] (M5)
+    labels_stale: list = field(default_factory=list)    # override way ids matching no drawn lift
 
 
 def _latlon(to_wgs, pt):
@@ -264,7 +266,24 @@ def check_l7(q):
                                osm=", ".join(f["key"] for f in fs),
                                coords=_latlon(q.to_wgs, fs[0]["mid"]),
                                action="Disambiguate with label overrides (plan M5)"))
-    return items, f"{len(items)} label issues"
+    issues = len(items)
+    by_key = {f["key"]: f for f in q.lifts}
+    for a in q.labels_applied:
+        key = f"way/{a['id']}"
+        f = by_key.get(key)
+        items.append(_item("L7", "INFO", f"label override: {a['osm_name'] or '(unnamed)'} -> "
+                           f"{a['label']}", osm=key,
+                           coords=_latlon(q.to_wgs, f["mid"]) if f else None))
+    for wid in q.labels_stale:
+        items.append(_item("L7", "WARN", f"label override for way/{wid} matches no drawn lift",
+                           osm=f"way/{wid}",
+                           action="Remove the stale lift_labels entry or fix its way id"))
+    detail = f"{issues} label issues"
+    if q.labels_applied or q.labels_stale:
+        detail += f", {len(q.labels_applied)} overrides applied"
+        if q.labels_stale:
+            detail += f", {len(q.labels_stale)} stale"
+    return items, detail
 
 
 def check_l8(q):

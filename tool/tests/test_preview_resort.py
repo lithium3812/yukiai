@@ -142,6 +142,21 @@ class Render(unittest.TestCase):
             im = Image.open(path)
             self.assertGreater(im.width, 200)
 
+    def test_two_point_qa_item_gets_a_marker_at_each_end(self):
+        self.assertEqual(pr.marker_points([36.8, 138.3]), [(36.8, 138.3)])
+        self.assertEqual(pr.marker_points([[36.8, 138.3], [36.81, 138.31]]),
+                         [(36.8, 138.3), (36.81, 138.31)])
+        # A P3 gap item carries both ends; rendering it must not crash.
+        with tempfile.TemporaryDirectory() as tmp, \
+                contextlib.redirect_stdout(io.StringIO()):
+            qa = Path(tmp) / "probe.json"
+            qa.write_text('{"items": [{"check": "P3", "level": "WARN", "message": "gap", '
+                          '"coords": [[36.86, 138.28], [36.861, 138.281]]}]}', encoding="utf-8")
+            pr.main(["--id", "probe", "--geojson", str(REPO / "assets/madarao_pistes.geojson"),
+                     "--qa", str(qa), "--no-hillshade", "--zoom", "13", "--scale", "1",
+                     "--supersample", "1", "--out-dir", tmp])
+            self.assertTrue((Path(tmp) / "probe-z13.png").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

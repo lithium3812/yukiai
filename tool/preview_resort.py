@@ -224,6 +224,14 @@ def load_qa(path):
     return list(enumerate(items, 1))
 
 
+def marker_points(coords):
+    """[(lat, lon)] of a QA item: coords is one [lat, lon] pair or, for
+    two-ended items such as a P3 gap, a list of pairs."""
+    if coords and isinstance(coords[0], (list, tuple)):
+        return [tuple(c) for c in coords]
+    return [tuple(coords)]
+
+
 # ----------------------------------------------------------------------
 # Lift geometry (ports of lib/pistes.dart / lib/lift_direction.dart)
 # ----------------------------------------------------------------------
@@ -602,16 +610,17 @@ def render(zoom, bounds, areas, lifts, *, scale, ss, hillshade=None,
     mfont = load_font(10 * scale)
     off = []
     for n_, item in qa_items:
-        lat, lon = item["coords"]
-        x, y = small.px(lat, lon)
-        if not (0 <= x < img.width and 0 <= y < img.height):
+        pts = [small.px(lat, lon) for lat, lon in marker_points(item["coords"])]
+        pts = [(x, y) for x, y in pts if 0 <= x < img.width and 0 <= y < img.height]
+        if not pts:
             off.append(n_)
             continue
         r = 8 * scale
         colour = QA_COLORS.get(item.get("level"), QA_COLORS["INFO"])
-        disc(d, (x, y), r + scale, (255, 255, 255, 255))
-        disc(d, (x, y), r, colour + (255,))
-        d.text((x, y), str(n_), font=mfont, anchor="mm", fill=(255, 255, 255, 255))
+        for x, y in pts:
+            disc(d, (x, y), r + scale, (255, 255, 255, 255))
+            disc(d, (x, y), r, colour + (255,))
+            d.text((x, y), str(n_), font=mfont, anchor="mm", fill=(255, 255, 255, 255))
     stats["qa_markers"] = len(qa_items) - len(off)
 
     return add_footer(img.convert("RGB"), title, qa_items, off, scale), stats

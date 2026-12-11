@@ -1,0 +1,1 @@
+[out:json][timeout:90];(way["piste:type"](36.7,138.47,36.8,138.55);way["aerialway"](36.7,138.47,36.8,138.55);nwr["aerialway"="station"](36.7,138.47,36.8,138.55);wr["landuse"="winter_sports"](36.7,138.47,36.8,138.55););out geom;

@@ -103,7 +103,9 @@ Output features:
     Names are dropped: a merged shape has no single name.
   * lifts: LineString, bottom -> top,
     {kind: "lift", name, aerialway, ele_bottom, ele_top, direction_source}
-    name is null for an unnamed lift. ele_bottom / ele_top are whole
+    name is null for an unnamed lift; a "lift_labels" entry in
+    tool/resorts.json (keyed by OSM way id, plan M5) replaces the OSM
+    name, e.g. to prefix a generic name with its ski area. ele_bottom / ele_top are whole
     metres from the DEM (null where the DEM has no data at that end).
 
 --from-legacy reads the pre-2026-12 LineString-only asset format
@@ -288,6 +290,19 @@ def parse_overpass(payload, policy):
                 "coords": coords,
             })
     return pistes, lifts, stations
+
+
+def apply_lift_labels(lifts, overrides):
+    """Replaces the name of every lift whose OSM way id has a label
+    override (resort_config.lift_labels), in place. Returns the applied
+    overrides as [{"id", "osm_name", "label"}] in lift order."""
+    applied = []
+    for lift in lifts:
+        label = overrides.get(lift.get("id"))
+        if label is not None:
+            applied.append({"id": lift["id"], "osm_name": lift["name"], "label": label})
+            lift["name"] = label
+    return applied
 
 
 def lift_label(lift):
@@ -955,6 +970,14 @@ def main() -> int:
               f"{len(selection['orphans_out'])} excluded, "
               f"{len(selection['leaked'])} non-member features in the hull)")
 
+    # Label overrides (plan M5): replace the OSM name of the drawn lift.
+    overrides = resort_config.lift_labels(resort)
+    applied = apply_lift_labels(lifts, overrides)
+    stale = sorted(set(overrides) - {a["id"] for a in applied})
+    if overrides:
+        print(f"labels: {len(applied)} overrides applied"
+              + (f", {len(stale)} match no drawn lift: {stale}" if stale else ""))
+
     # DEM samples: cached with --from-raw (offline), live otherwise.
     try:
         if args.from_raw and not args.refresh_dem:
@@ -1034,7 +1057,8 @@ def main() -> int:
         member_areas=member_keys, text=text, features=features, previous=previous,
         deterministic=text == text2, hillshade=hs,
         hillshade_dir=resort_config.repo_path(hs["out_dir"]) if hs else None,
-        registry=registry, qa_config=resort.get("qa", {}))
+        registry=registry, qa_config=resort.get("qa", {}),
+        labels_applied=applied, labels_stale=stale)
     report = resort_qa.run(q)
     qa_dir = Path(args.qa_dir)
     if not qa_dir.is_absolute():

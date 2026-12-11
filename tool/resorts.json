@@ -26,6 +26,37 @@
         "zooms": [13, 14, 15],
         "out_dir": "assets/terrain/madarao_hillshade"
       }
+    },
+    {
+      "id": "shiga_kogen",
+      "_comment": "志賀高原（中央・焼額山・奥志賀）: the ski-connected cluster of 15 OSM ski areas (central 13 + 焼額山 + 奥志賀高原; plan U1 option B, decided 2026-12-11). Kumanoyu/Yokoteyama/Shibutoge are a separate network. select.bbox is only the fetch window. Hillshade bbox: proposer value (cameraBounds + ~5 km, plan M4 full margin).",
+      "select": {
+        "bbox": {"south": 36.70, "west": 138.47, "north": 36.80, "east": 138.55},
+        "areas": [
+          937384806, 937384807, 937384808, 937384809, 937384810, 937384811,
+          937398568, 937398570, 937398571, 937398573, 937398574, 937398575,
+          937398576, 937384805, 937384804
+        ]
+      },
+      "pistes": {
+        "out": "assets/shiga_kogen_pistes.geojson"
+      },
+      "lift_labels": {
+        "_comment": "Plan M5 (2026-12-11): generic Yakebitai/Okushiga lift names get their area as a prefix; full-width digits become ASCII (NFKC). Keyed by OSM way id; QA L7 lists every applied override and flags stale ones.",
+        "92189045": "焼額山第2高速リフト",
+        "92189051": "焼額山第2ゴンドラリフト",
+        "456116578": "焼額山第3高速リフト",
+        "309503825": "奥志賀第1ペア",
+        "92190498": "奥志賀第2高速ペア",
+        "92190503": "奥志賀第3高速ペア",
+        "92190504": "奥志賀第4ペア",
+        "92190497": "奥志賀第6ペア"
+      },
+      "hillshade": {
+        "bbox": {"south": 36.66, "west": 138.42, "north": 36.84, "east": 138.60},
+        "zooms": [13, 14, 15],
+        "out_dir": "assets/terrain/shiga_kogen_hillshade"
+      }
     }
   ]
 }

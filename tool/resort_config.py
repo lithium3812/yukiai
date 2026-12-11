@@ -17,6 +17,10 @@ entry in resorts.json describes one registry resort:
     lifts      optional overrides of defaults.lifts
     hillshade  {"bbox": {...}, "zooms": [...], "out_dir": repo-relative
                directory}, or absent/null for no pack
+    lift_labels  optional label overrides (plan M5): {"<OSM way id>":
+               "label"}; the label replaces the lift's OSM name in the
+               asset. QA L7 lists each applied override and warns about
+               overrides that match no drawn lift.
     qa         optional QA inputs (tool/resort_qa.py): "expected_lifts"
                {area id: official count} (L8), "expected_difficulty"
                {difficulty: share 0..1} (P2)
@@ -29,6 +33,7 @@ lib/resorts.dart must agree with it (test/resort_config_test.dart).
 import json
 import math
 import re
+import unicodedata
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -144,6 +149,30 @@ def select_areas(resort):
     if len(set(keys)) != len(keys):
         raise SystemExit(f"{resort['id']}: duplicate ids in select.areas")
     return keys
+
+
+def lift_labels(resort):
+    """Label overrides {way id (int): label} from "lift_labels" (plan M5).
+    Keys are bare OSM way ids (JSON strings); labels are non-empty and
+    already NFKC-normalised."""
+    raw = resort.get("lift_labels")
+    if raw is None:
+        return {}
+    rid = resort["id"]
+    if not isinstance(raw, dict):
+        raise SystemExit(f"{rid}: lift_labels must be an object {{way id: label}}")
+    out = {}
+    for k, v in raw.items():
+        if k == "_comment":
+            continue
+        if not (isinstance(k, str) and k.isdigit()):
+            raise SystemExit(f"{rid}: lift_labels key {k!r} is not an OSM way id")
+        if not isinstance(v, str) or not v.strip() or v != v.strip():
+            raise SystemExit(f"{rid}: lift_labels[{k}] must be a non-empty, trimmed string")
+        if unicodedata.normalize("NFKC", v) != v:
+            raise SystemExit(f"{rid}: lift_labels[{k}] {v!r} is not NFKC-normalised")
+        out[int(k)] = v
+    return out
 
 
 def utm_zone(lon):

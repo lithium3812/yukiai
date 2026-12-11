@@ -88,5 +88,28 @@ class MadaraoRegenerationTest(unittest.TestCase):
             self.assertNotEqual(report["status"], "FAIL")
 
 
+class ShigaKogenRegenerationTest(unittest.TestCase):
+    """Areas mode from the committed raw cache (plan G6, M7) must reproduce
+    the bundled asset byte for byte, with the M5 label overrides applied."""
+
+    def test_byte_identical(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "shiga_kogen.geojson"
+            proc = subprocess.run(
+                [sys.executable, str(TOOL / "fetch_pistes.py"), "--resort", "shiga_kogen",
+                 "--from-raw", str(TOOL / "raw"), "--out", str(out),
+                 "--qa-dir", str(Path(tmp) / "qa")],
+                cwd=REPO, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(out.read_bytes(),
+                             (REPO / "assets" / "shiga_kogen_pistes.geojson").read_bytes())
+            report = json.loads((Path(tmp) / "qa" / "shiga_kogen.json").read_text(encoding="utf-8"))
+            checks = {c["id"]: c["status"] for c in report["checks"]}
+            self.assertEqual(checks["O4"], "PASS")
+            self.assertNotEqual(report["status"], "FAIL")
+            stale = [i for i in report["items"] if i["check"] == "L7" and "matches no" in i["message"]]
+            self.assertEqual(stale, [])
+
+
 if __name__ == "__main__":
     unittest.main()
