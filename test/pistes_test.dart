@@ -98,6 +98,48 @@ void main() {
       final lift = overlay.lifts.single;
       expect(lift.name, 'No.1');
       expect(lift.points, const [LatLng(36.85, 138.28), LatLng(36.86, 138.29)]);
+      // Optional direction fields are absent in this feature.
+      expect(lift.eleBottom, isNull);
+      expect(lift.eleTop, isNull);
+      expect(lift.directionSource, isNull);
+    });
+
+    test('lift elevation and direction source parse', () {
+      LiftLine parse(Map<String, dynamic> extra) => parseResortOverlay(
+        _fc([
+          _feature(
+            {'kind': 'lift', 'name': 'x', ...extra},
+            'LineString',
+            [
+              [138.28, 36.85],
+              [138.29, 36.86],
+            ],
+          ),
+        ]),
+      ).lifts.single;
+
+      final dem = parse({
+        'ele_bottom': 918,
+        'ele_top': 995,
+        'direction_source': 'dem',
+      });
+      expect(dem.eleBottom, 918);
+      expect(dem.eleTop, 995);
+      expect(dem.directionSource, 'dem');
+
+      // null elevations (no DEM data) and wrong types are tolerated.
+      final fallback = parse({
+        'ele_bottom': null,
+        'ele_top': 1003.6,
+        'direction_source': 'osm_order',
+      });
+      expect(fallback.eleBottom, isNull);
+      expect(fallback.eleTop, 1004);
+      expect(fallback.directionSource, 'osm_order');
+
+      final bad = parse({'ele_bottom': '918', 'direction_source': 3});
+      expect(bad.eleBottom, isNull);
+      expect(bad.directionSource, isNull);
     });
 
     test('piste LineStrings and malformed features are skipped', () {
@@ -391,8 +433,8 @@ void main() {
       // Lift direction plan §1.3: these three lifts carry
       // aerialway:station=bottom/top tags at both ends, and the DEM
       // rises bottom -> top on each (§1.2). If a regeneration flips a
-      // lift, its boarding dot and arrowhead would swap ends; this pins
-      // them until the generator bakes in elevation (plan step D5).
+      // lift, its boarding dot and arrowhead would swap ends. Kept as an
+      // independent check on the generator's DEM orientation (step D5).
       const expected = {
         'No. 2': (
           bottom: LatLng(36.85094, 138.28347),
@@ -419,6 +461,25 @@ void main() {
           distance.as(LengthUnit.Meter, lift.top, ends.top),
           lessThan(2),
           reason: '$name top',
+        );
+      }
+    });
+
+    test('every lift is DEM-oriented and rises bottom -> top', () {
+      // ADR-014 / plan step D5: the generator samples GSI DEM at both
+      // ends and orients each lift bottom -> top. All 14 Madarao lifts
+      // have DEM data (the smallest rise is No.11, +67 m). A lift that
+      // falls back to station tags or OSM order is unverified by
+      // elevation; accept that deliberately, not by loosening this.
+      expect(overlay.lifts, hasLength(14));
+      for (final lift in overlay.lifts) {
+        expect(lift.directionSource, 'dem', reason: lift.name);
+        expect(lift.eleBottom, isNotNull, reason: lift.name);
+        expect(lift.eleTop, isNotNull, reason: lift.name);
+        expect(
+          lift.eleTop! - lift.eleBottom!,
+          greaterThanOrEqualTo(10),
+          reason: '${lift.name} rise',
         );
       }
     });

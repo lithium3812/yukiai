@@ -117,10 +117,30 @@ class PisteArea {
 
 /// One lift line from the bundled resort GeoJSON.
 class LiftLine {
-  const LiftLine({required this.name, required this.points});
+  const LiftLine({
+    required this.name,
+    required this.points,
+    this.eleBottom,
+    this.eleTop,
+    this.directionSource,
+  });
 
   final String? name;
+
+  /// Vertices, bottom station first. The generator (tool/fetch_pistes.py)
+  /// orients every lift bottom -> top, by DEM elevation where available
+  /// (ADR-014).
   final List<LatLng> points;
+
+  /// Bottom/top station elevation in whole metres from the GSI DEM, as
+  /// baked in by the generator. Null if the asset has none. Not used for
+  /// rendering.
+  final int? eleBottom;
+  final int? eleTop;
+
+  /// How the generator decided the direction: `dem`, `osm_station` or
+  /// `osm_order` (fallback, unverified). Null for assets without it.
+  final String? directionSource;
 
   static final RegExp _noPrefix = RegExp(r'^No\.\s+');
 
@@ -133,8 +153,8 @@ class LiftLine {
     return trimmed.replaceFirst(_noPrefix, 'No.');
   }
 
-  /// Bottom station. Relies on the OSM convention that aerialway ways
-  /// point uphill (checked against station tags for the bundled asset).
+  /// Bottom station: the first vertex. The generator guarantees the
+  /// order (see [directionSource]).
   LatLng get bottom => points.first;
 
   /// Top station. See [bottom] for the direction convention.
@@ -264,6 +284,8 @@ void _addPolygon(
   holes.add([for (final ring in rings.skip(1)) ?_parseRing(ring)]);
 }
 
+int? _wholeMetres(Object? value) => value is num ? value.round() : null;
+
 /// Parses a GeoJSON FeatureCollection (as decoded by [jsonDecode]) into
 /// piste areas and lifts. GeoJSON coordinates are [lng, lat]; they are
 /// flipped to [LatLng] here.
@@ -299,6 +321,11 @@ ResortOverlay parseResortOverlay(Map<String, dynamic> geojson) {
               ? properties['name'] as String
               : null,
           points: points,
+          eleBottom: _wholeMetres(properties['ele_bottom']),
+          eleTop: _wholeMetres(properties['ele_top']),
+          directionSource: properties['direction_source'] is String
+              ? properties['direction_source'] as String
+              : null,
         ),
       );
       continue;

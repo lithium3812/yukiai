@@ -4,7 +4,8 @@
 Usage (from the repo root, inside the tool venv; see tool/requirements.txt):
     python tool/fetch_pistes.py --resort madarao                  # live Overpass
     python tool/fetch_pistes.py --resort madarao --save-raw DIR   # ...and keep the raw response
-    python tool/fetch_pistes.py --resort madarao --from-raw DIR   # offline, from DIR/<id>.overpass.json
+    python tool/fetch_pistes.py --resort madarao --from-raw DIR   # offline, from DIR/<id>.overpass.json + <id>.dem.json
+    python tool/fetch_pistes.py --resort madarao --from-raw DIR --refresh-dem  # re-sample the DEM live
     python tool/fetch_pistes.py --resort madarao --from-legacy FILE
 
 Per-resort settings (selection bbox, output path) come from
@@ -16,7 +17,9 @@ Source filter (OpenStreetMap, the resort's select.bbox):
   * pistes: ways with piste:type=downhill or piste:type=snow_park
     (ski_jump and other piste types are dropped)
   * lifts:  ways with aerialway=chair_lift that have a name
-    (stations and other aerialway types are dropped)
+    (other aerialway types are dropped)
+  * stations: nodes/ways with aerialway=station, used only to orient
+    lifts (never written to the output)
 
 Overpass endpoints: tried in order until one returns elements;
 --overpass-url (repeatable) replaces the default list. overpass-api.de
@@ -24,6 +27,23 @@ bans some hosts (including the development VM); the maps.mail.ru mirror
 is the fallback. --save-raw DIR stores the verbatim response as
 DIR/<id>.overpass.json; --from-raw DIR regenerates from it offline, with
 byte-identical output for the same input.
+
+Lift direction (ADR-014; the app treats a lift's first vertex as its
+bottom station, so the output geometry is always bottom -> top):
+  1. DEM: sample both endpoints in GSI elevation tiles (dem5a z15, 5 m
+     laser, then dem z14, DEM10B; nearest cell). If |rise| >= MIN_RISE_M
+     the higher end is the top; a way digitised top -> bottom has its
+     coordinates reversed. direction_source "dem".
+  2. Station tags: otherwise, the nearest aerialway=station within
+     STATION_MATCH_M of each endpoint votes with aerialway:station=
+     top|bottom. Consistent votes orient the lift: "osm_station".
+  3. Otherwise the OSM way order is kept (uphill convention):
+     "osm_order", printed as a warning for a human to check.
+  If DEM and station tags disagree, the DEM wins and a warning is printed.
+  Sampled endpoint elevations are cached as DIR/<id>.dem.json next to
+  the raw Overpass response (written by --save-raw, or by --from-raw
+  --refresh-dem), so --from-raw needs no network. DEM tiles themselves
+  are never stored.
 
 Geometry pipeline (all in metres, WGS84 / UTM north, zone from the centre
 longitude of select.bbox: EPSG 32600 + zone; Madarao is 54N, EPSG:32654):
@@ -44,7 +64,10 @@ Output features:
     source is "osm_area" (only real polygons), "buffered" (only ribbons)
     or "mixed" (both merged into one difficulty geometry).
     Names are dropped: a merged shape has no single name.
-  * lifts: LineString, {kind: "lift", name, aerialway}
+  * lifts: LineString, bottom -> top,
+    {kind: "lift", name, aerialway, ele_bottom, ele_top, direction_source}
+    ele_bottom / ele_top are whole metres from the DEM (null where the
+    DEM has no data at that end).
 
 --from-legacy reads the pre-2026-12 LineString-only asset format
 (e.g. `git show 5df7a46:assets/madarao_pistes.geojson > /tmp/legacy.json`),
@@ -57,7 +80,9 @@ by the app or its CI). Runs on any OS with Python 3.10+.
 """
 import argparse
 import json
+import math
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections import defaultdict
@@ -66,7 +91,7 @@ from pathlib import Path
 import numpy as np
 import shapely
 from pyproj import Transformer
-from shapely.geometry import LineString, MultiPolygon, Polygon, mapping
+from shapely.geometry import LineString, MultiPolygon, Point, Polygon, mapping
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
@@ -91,6 +116,12 @@ QUAD_SEGS = 4  # segments per quarter circle for round caps/joins
 SKIP_INSIDE_FRACTION = 0.7
 SIMPLIFY_TOLERANCE_M = 2.0
 DECIMALS = 5
+
+# Lift direction (see the docstring).
+MIN_RISE_M = 10.0      # ~2x DEM10B vertical error
+STATION_MATCH_M = 30.0
+GSI_DEM_URL = "https://cyberjapandata.gsi.go.jp/xyz/{kind}/{z}/{x}/{y}.txt"
+DEM_SOURCES = [("dem5a", 15), ("dem", 14)]  # tried in order per point
 
 # Draw order (easy first, so harder runs are tinted on top).
 DIFFICULTY_ORDER = ["easy", "intermediate", "advanced", "expert", "freeride", None]
@@ -120,6 +151,7 @@ def overpass_query(bbox):
         "[out:json][timeout:60];("
         f'way["piste:type"~"^(downhill|snow_park)$"]({b});'
         f'way["aerialway"="chair_lift"]["name"]({b});'
+        f'nwr["aerialway"="station"]({b});'
         ");out geom;"
     )
 
@@ -149,17 +181,29 @@ def fetch_overpass_raw(bbox, urls):
 
 
 def parse_overpass(payload):
-    """Returns (pistes, lifts) from an Overpass JSON payload.
+    """Returns (pistes, lifts, stations) from an Overpass JSON payload.
 
-    piste: {"name", "difficulty", "coords": [(lon, lat), ...]}
-    lift:  {"name", "aerialway", "coords": [(lon, lat), ...]}
+    piste:   {"name", "difficulty", "coords": [(lon, lat), ...]}
+    lift:    {"name", "aerialway", "coords": [(lon, lat), ...]}
+    station: {"role": "top" | "bottom" | None, "coords": [(lon, lat), ...]}
     """
     if "elements" not in payload:
         raise RuntimeError(f"unexpected Overpass response: {str(payload)[:200]}")
-    pistes, lifts = [], []
+    pistes, lifts, stations = [], [], []
     for el in payload["elements"]:
         tags = el.get("tags", {})
-        coords = [(p["lon"], p["lat"]) for p in el.get("geometry", [])]
+        if el.get("type") == "node":
+            coords = [(el["lon"], el["lat"])] if "lon" in el else []
+        else:
+            coords = [(p["lon"], p["lat"]) for p in el.get("geometry", [])]
+        if tags.get("aerialway") == "station":
+            if coords:
+                role = tags.get("aerialway:station")
+                stations.append({
+                    "role": role if role in ("top", "bottom") else None,
+                    "coords": coords,
+                })
+            continue
         if len(coords) < 2:
             continue
         if tags.get("piste:type") in ("downhill", "snow_park"):
@@ -174,11 +218,15 @@ def parse_overpass(payload):
                 "aerialway": "chair_lift",
                 "coords": coords,
             })
-    return pistes, lifts
+    return pistes, lifts, stations
 
 
 def raw_path(raw_dir, resort_id):
     return Path(raw_dir) / f"{resort_id}.overpass.json"
+
+
+def dem_cache_path(raw_dir, resort_id):
+    return Path(raw_dir) / f"{resort_id}.dem.json"
 
 
 def read_legacy(path):
@@ -202,7 +250,7 @@ def read_legacy(path):
                 "difficulty": p.get("difficulty"),
                 "coords": coords,
             })
-    return pistes, lifts
+    return pistes, lifts, []
 
 
 # ----------------------------------------------------------------------
@@ -299,6 +347,172 @@ def lift_geometry(coords):
     pts = [[round(x, DECIMALS), round(y, DECIMALS)] for x, y in coords]
     return {"type": "LineString", "coordinates": pts}
 
+# ----------------------------------------------------------------------
+# Lift direction
+# ----------------------------------------------------------------------
+
+def point_key(lon, lat):
+    """Cache key of a lift endpoint: "lat,lon" at OSM precision."""
+    return f"{lat:.7f},{lon:.7f}"
+
+
+def _tile_pixel(lon, lat, z):
+    n = 2 ** z
+    x = (lon + 180.0) / 360.0 * n
+    r = math.radians(lat)
+    y = (1.0 - math.log(math.tan(r) + 1.0 / math.cos(r)) / math.pi) / 2.0 * n
+    return int(x), int(y), int((x % 1) * 256), int((y % 1) * 256)
+
+
+class GsiDem:
+    """Live GSI DEM sampler (nearest cell). Tiles are kept in memory for
+    one run only. A tile that does not exist (404) counts as no data;
+    any other network failure raises, so a flaky connection cannot turn
+    into a silent osm_order fallback."""
+
+    def __init__(self):
+        self._tiles = {}
+        self.fetched = 0
+
+    def _grid(self, kind, z, x, y):
+        key = (kind, z, x, y)
+        if key not in self._tiles:
+            url = GSI_DEM_URL.format(kind=kind, z=z, x=x, y=y)
+            req = urllib.request.Request(url, headers={"User-Agent": "yukiai-piste-fetch"})
+            try:
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    text = resp.read().decode("ascii")
+                self.fetched += 1
+            except urllib.error.HTTPError as e:
+                if e.code != 404:
+                    raise RuntimeError(f"DEM tile {url}: HTTP {e.code}") from e
+                text = ""
+            rows = [r.split(",") for r in text.strip().splitlines()] if text.strip() else None
+            self._tiles[key] = rows
+        return self._tiles[key]
+
+    def sample(self, lon, lat):
+        """{"ele": metres, "dem": kind} or None if no source has data."""
+        for kind, z in DEM_SOURCES:
+            x, y, px, py = _tile_pixel(lon, lat, z)
+            grid = self._grid(kind, z, x, y)
+            if grid and grid[py][px] != "e":
+                return {"ele": float(grid[py][px]), "dem": kind}
+        return None
+
+
+def lift_endpoints(lifts):
+    return [c for lift in lifts for c in (lift["coords"][0], lift["coords"][-1])]
+
+
+def sample_dem(lifts):
+    """Samples every lift endpoint live. Returns {point_key: sample|None}."""
+    dem = GsiDem()
+    samples = {}
+    for lon, lat in lift_endpoints(lifts):
+        key = point_key(lon, lat)
+        if key not in samples:
+            samples[key] = dem.sample(lon, lat)
+    print(f"DEM: sampled {len(samples)} endpoints live ({dem.fetched} tiles fetched)")
+    return samples
+
+
+def write_dem_cache(path, samples):
+    doc = {
+        "_comment": "Lift endpoint elevations sampled from GSI DEM tiles "
+                    "(nearest cell; dem5a z15, then dem z14) by "
+                    "tool/fetch_pistes.py. Key: \"lat,lon\" of the OSM "
+                    "vertex. null: no DEM data. Regenerate with --save-raw "
+                    "or --from-raw --refresh-dem; do not hand-edit.",
+        "source": GSI_DEM_URL,
+        "samples": {k: samples[k] for k in sorted(samples)},
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    print(f"saved DEM samples to {path}")
+
+
+def read_dem_cache(path, lifts):
+    """Reads cached samples; raises RuntimeError if an endpoint is missing."""
+    if not path.is_file():
+        raise RuntimeError(f"no DEM cache at {path} (create one with --refresh-dem)")
+    samples = json.loads(path.read_text(encoding="utf-8"))["samples"]
+    missing = sorted({point_key(lon, lat) for lon, lat in lift_endpoints(lifts)} - set(samples))
+    if missing:
+        raise RuntimeError(f"DEM cache {path} lacks {len(missing)} endpoint(s), e.g. "
+                           f"{missing[0]} (re-sample with --refresh-dem)")
+    return samples
+
+
+def _station_vote(point, stations):
+    """Role of the nearest station within STATION_MATCH_M of point
+    (UTM metres), or None (no station, or the nearest is untagged)."""
+    best = None
+    for st in stations:
+        d = st["geom"].distance(point)
+        if d <= STATION_MATCH_M and (best is None or d < best[0]):
+            best = (d, st["role"])
+    return best[1] if best else None
+
+
+def orient_lifts(lifts, stations, samples, to_utm):
+    """Adds "ele_bottom", "ele_top", "direction_source" to each lift and
+    reverses "coords" where needed, so every lift runs bottom -> top.
+    Returns the warning lines."""
+    utm_stations = []
+    for st in stations:
+        pts = st["coords"]
+        geom = Point(pts[0]) if len(pts) == 1 else (
+            Polygon(pts) if _is_closed(pts) else LineString(pts))
+        utm_stations.append({"role": st["role"], "geom": transform(to_utm, geom)})
+
+    warnings = []
+    for lift in lifts:
+        coords = lift["coords"]
+        first, last = coords[0], coords[-1]
+        s0 = samples.get(point_key(*first))
+        s1 = samples.get(point_key(*last))
+        e0 = s0["ele"] if s0 else None
+        e1 = s1["ele"] if s1 else None
+        rise = e1 - e0 if e0 is not None and e1 is not None else None
+
+        p0 = transform(to_utm, Point(first))
+        p1 = transform(to_utm, Point(last))
+        votes = []  # True: first vertex is the bottom
+        v0, v1 = _station_vote(p0, utm_stations), _station_vote(p1, utm_stations)
+        if v0:
+            votes.append(v0 == "bottom")
+        if v1:
+            votes.append(v1 == "top")
+        station_says = votes[0] if votes and len(set(votes)) == 1 else None
+
+        name = lift["name"]
+        if rise is not None and abs(rise) >= MIN_RISE_M:
+            reverse = rise < 0
+            source = "dem"
+            if station_says is not None and station_says == reverse:
+                warnings.append(f"{name}: station tags contradict the DEM "
+                                f"(rise {rise:+.0f} m); DEM wins")
+        elif station_says is not None:
+            reverse = not station_says
+            source = "osm_station"
+        else:
+            reverse = False
+            source = "osm_order"
+            why = "no DEM data" if rise is None else f"DEM rise {rise:+.0f} m < {MIN_RISE_M:.0f} m"
+            if len(set(votes)) > 1:
+                why += ", station tags inconsistent"
+            warnings.append(f"{name}: direction from OSM way order only ({why}); check by hand")
+
+        if reverse:
+            lift["coords"] = list(reversed(coords))
+            e0, e1 = e1, e0
+        lift["ele_bottom"] = None if e0 is None else int(round(e0))
+        lift["ele_top"] = None if e1 is None else int(round(e1))
+        lift["direction_source"] = source
+        lift["reversed"] = reverse
+    return warnings
+
 
 # ----------------------------------------------------------------------
 # Main
@@ -323,7 +537,10 @@ def main() -> int:
     src.add_argument("--from-legacy", metavar="FILE",
                      help="read the old LineString-only asset instead of Overpass")
     ap.add_argument("--save-raw", metavar="DIR",
-                    help="also write the verbatim Overpass response to DIR/<id>.overpass.json")
+                    help="also write the verbatim Overpass response to DIR/<id>.overpass.json "
+                         "and the DEM samples to DIR/<id>.dem.json")
+    ap.add_argument("--refresh-dem", action="store_true",
+                    help="with --from-raw: sample the DEM live and rewrite DIR/<id>.dem.json")
     ap.add_argument("--overpass-url", action="append", metavar="URL",
                     help="Overpass endpoint; repeat for a fallback list "
                          "(default: " + ", ".join(DEFAULT_OVERPASS_URLS) + ")")
@@ -331,6 +548,8 @@ def main() -> int:
     args = ap.parse_args()
     if args.save_raw and (args.from_raw or args.from_legacy):
         ap.error("--save-raw needs a live Overpass fetch")
+    if args.refresh_dem and not args.from_raw:
+        ap.error("--refresh-dem needs --from-raw")
 
     resort = resort_config.load_resort(args.resort)
     bbox = resort_config.select_bbox(resort)
@@ -339,7 +558,7 @@ def main() -> int:
           f"UTM EPSG:{resort_config.utm_epsg_north(bbox.center_lon)}")
 
     if args.from_legacy:
-        pistes, lifts = read_legacy(args.from_legacy)
+        pistes, lifts, stations = read_legacy(args.from_legacy)
         print(f"source: legacy asset {args.from_legacy}")
     elif args.from_raw:
         path = raw_path(args.from_raw, resort["id"])
@@ -347,7 +566,7 @@ def main() -> int:
             print(f"no raw Overpass response at {path} (create one with --save-raw)",
                   file=sys.stderr)
             return 1
-        pistes, lifts = parse_overpass(json.loads(path.read_bytes()))
+        pistes, lifts, stations = parse_overpass(json.loads(path.read_bytes()))
         print(f"source: raw {path}")
     else:
         try:
@@ -361,7 +580,24 @@ def main() -> int:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(raw)
             print(f"saved raw response to {path}")
-        pistes, lifts = parse_overpass(json.loads(raw))
+        pistes, lifts, stations = parse_overpass(json.loads(raw))
+
+    # DEM samples: cached with --from-raw (offline), live otherwise.
+    try:
+        if args.from_raw and not args.refresh_dem:
+            path = dem_cache_path(args.from_raw, resort["id"])
+            samples = read_dem_cache(path, lifts)
+            print(f"DEM: cached samples {path}")
+        else:
+            samples = sample_dem(lifts)
+            save_dir = args.from_raw if args.refresh_dem else args.save_raw
+            if save_dir:
+                write_dem_cache(dem_cache_path(save_dir, resort["id"]), samples)
+    except (RuntimeError, OSError) as e:
+        print(e, file=sys.stderr)
+        return 1
+    print(f"stations: {len(stations)} ({sum(1 for s in stations if s['role'])} tagged top/bottom)")
+    warnings = orient_lifts(lifts, stations, samples, to_utm)
 
     features = []
     for diff, geom, source in build_areas(pistes, to_utm, to_wgs):
@@ -373,7 +609,11 @@ def main() -> int:
     for lift in lifts:
         features.append({
             "type": "Feature",
-            "properties": {"kind": "lift", "name": lift["name"], "aerialway": lift["aerialway"]},
+            "properties": {
+                "kind": "lift", "name": lift["name"], "aerialway": lift["aerialway"],
+                "ele_bottom": lift["ele_bottom"], "ele_top": lift["ele_top"],
+                "direction_source": lift["direction_source"],
+            },
             "geometry": lift_geometry(lift["coords"]),
         })
 
@@ -390,6 +630,16 @@ def main() -> int:
         label = p.get("difficulty") if p["kind"] == "piste" else p["name"]
         print(f"  {p['kind']:5} {str(label):14} {g['type']:12} parts={parts:3} "
               f"vertices={_count_vertices(g)}")
+    print("lift direction:")
+    for lift in lifts:
+        rise = (lift["ele_top"] - lift["ele_bottom"]
+                if lift["ele_top"] is not None and lift["ele_bottom"] is not None else None)
+        print(f"  {lift['name']:14} {lift['direction_source']:11} "
+              f"bottom={lift['ele_bottom']} top={lift['ele_top']} "
+              f"rise={'n/a' if rise is None else f'{rise:+d}'} m"
+              f"{'  REVERSED' if lift['reversed'] else ''}")
+    for w in warnings:
+        print(f"WARNING: {w}", file=sys.stderr)
     area_v = sum(_count_vertices(f["geometry"]) for f in features if f["properties"]["kind"] == "piste")
     lift_v = sum(_count_vertices(f["geometry"]) for f in features if f["properties"]["kind"] == "lift")
     print(f"wrote {out}: {out.stat().st_size / 1024:.1f} KB, "
