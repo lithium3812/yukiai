@@ -2,7 +2,10 @@ name: Build Android (debug APK)
 
 # Muse's VM cannot run Gradle builds (sandbox network policy blocks the
 # Java toolchain), so APK builds run here instead. Development, analysis and
-# tests run locally; push to main (or run manually) to get an installable APK.
+# tests run locally. Push to main is a build check only; run manually
+# (workflow_dispatch) to get an installable APK artifact. Artifacts are
+# ~100 MB each and count against the Actions storage quota, so they are
+# uploaded only on manual runs and kept for 7 days.
 
 on:
   push:
@@ -39,8 +42,9 @@ jobs:
         run: flutter build apk --debug
 
       - name: Upload APK
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: yukiai-debug-apk
           path: build/app/outputs/flutter-apk/app-debug.apk
-          retention-days: 30
+          retention-days: 7
