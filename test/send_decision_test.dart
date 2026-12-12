@@ -127,4 +127,39 @@ void main() {
       expect(fixTimestamp(now, now), now);
     });
   });
+
+  group('isFixAccurateEnough', () {
+    bool ok(double accuracy, {bool hasAccuracy = true}) =>
+        isFixAccurateEnough(accuracy: accuracy, hasAccuracy: hasAccuracy);
+
+    test('a good GPS fix is accepted', () {
+      expect(ok(8), isTrue);
+    });
+
+    test('exactly the 150 m limit is accepted', () {
+      expect(ok(kMaxFixAccuracyMeters), isTrue);
+    });
+
+    test('anything coarser than 150 m is rejected', () {
+      expect(ok(150.1), isFalse);
+      expect(ok(500), isFalse);
+    });
+
+    test('unknown accuracy (platform reported none) is accepted', () {
+      expect(ok(0, hasAccuracy: false), isTrue);
+    });
+
+    test('a reported 0 m accuracy is accepted', () {
+      expect(ok(0), isTrue);
+    });
+
+    test('negative accuracy (iOS invalid fix) is rejected', () {
+      expect(ok(-1), isFalse);
+    });
+
+    test('non-finite accuracy is rejected', () {
+      expect(ok(double.nan), isFalse);
+      expect(ok(double.infinity), isFalse);
+    });
+  });
 }

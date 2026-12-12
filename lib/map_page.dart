@@ -340,6 +340,13 @@ class _GroupMapPageState extends State<GroupMapPage>
   }
 
   void _onFix(Position position) {
+    // Drop coarse fixes; the last good one stays (and ages) instead.
+    if (!isFixAccurateEnough(
+      accuracy: position.accuracy,
+      hasAccuracy: position.hasAccuracy,
+    )) {
+      return;
+    }
     final fix = PositionFix(
       latitude: position.latitude,
       longitude: position.longitude,

@@ -52,6 +52,29 @@ bool heartbeatDue({required PositionFix? lastSent, required DateTime now}) {
   return now.difference(lastSent.at) >= kStationaryResendInterval;
 }
 
+/// Fixes whose reported horizontal accuracy is worse than this are
+/// discarded (Gemini review #7): a 500 m cell/Wi-Fi fix would jump a pin
+/// across the resort. The last good fix is kept and its pin ages.
+const kMaxFixAccuracyMeters = 150.0;
+
+/// Whether a fix with the given horizontal [accuracy] (metres) is good
+/// enough to use.
+///
+/// [hasAccuracy] is false when the platform reported no accuracy
+/// (geolocator then supplies 0.0). Such fixes are accepted: rejecting
+/// them would stop devices that never report accuracy from sharing at
+/// all. A negative value (iOS's marker for an invalid fix) or a
+/// non-finite one is rejected, as is anything above
+/// [kMaxFixAccuracyMeters].
+bool isFixAccurateEnough({
+  required double accuracy,
+  required bool hasAccuracy,
+}) {
+  if (!hasAccuracy) return true;
+  if (!accuracy.isFinite || accuracy < 0) return false;
+  return accuracy <= kMaxFixAccuracyMeters;
+}
+
 /// The timestamp to record for a fix: the time the platform reports for
 /// it, but never later than [now]. A GPS time slightly ahead of the
 /// device clock would otherwise hold back the next send for up to 45 s.
