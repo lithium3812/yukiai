@@ -68,7 +68,10 @@ class _GroupMapPageState extends State<GroupMapPage>
     with WidgetsBindingObserver {
   final MapController _mapController = MapController();
 
-  GroupState? _state;
+  /// Latest get_state result. A notifier so open bottom sheets (messages,
+  /// members) rebuild on every refresh, not only on their own actions.
+  final ValueNotifier<GroupState?> _stateNotifier = ValueNotifier(null);
+  GroupState? get _state => _stateNotifier.value;
   ResortOverlay _overlay = ResortOverlay.empty;
 
   /// Advanced-piste hatch, computed once when the overlay loads.
@@ -173,7 +176,7 @@ class _GroupMapPageState extends State<GroupMapPage>
         ],
       ),
     );
-    if (leave == true) await _leave(closeSheet: false);
+    if (leave == true) await _leave();
   }
 
   /// Unknown-resort mode: there are no resort bounds or centre, so move
@@ -195,6 +198,7 @@ class _GroupMapPageState extends State<GroupMapPage>
     _refreshTimer?.cancel();
     _positionSub?.cancel();
     _mapController.dispose();
+    _stateNotifier.dispose();
     super.dispose();
   }
 
@@ -224,7 +228,7 @@ class _GroupMapPageState extends State<GroupMapPage>
       if (!mounted || _sessionEnded) return;
       _detectChanges(state);
       setState(() {
-        _state = state;
+        _stateNotifier.value = state;
         _loading = false;
       });
       _centreDegradedMap(state);
@@ -284,8 +288,17 @@ class _GroupMapPageState extends State<GroupMapPage>
     if (_sessionEnded) return;
     _sessionEnded = true;
     await widget.store.clearSession();
+    _closeModals();
     _snack(e.friendlyMessage);
     widget.onSessionEnded();
+  }
+
+  /// Pops every dialog and bottom sheet above this page so none is left
+  /// floating over HomePage once the session ends. Stops at the first
+  /// non-popup route, so the page's own (root) route is never popped.
+  void _closeModals() {
+    if (!mounted) return;
+    Navigator.of(context).popUntil((route) => route is! PopupRoute);
   }
 
   // ------------------------------------------------------------------
@@ -541,9 +554,10 @@ class _GroupMapPageState extends State<GroupMapPage>
       context: context,
       isScrollControlled: true,
       builder: (sheetContext) {
-        return StatefulBuilder(
-          builder: (context, setSheetState) {
-            final messages = _state?.messages ?? const <GroupMessage>[];
+        return ValueListenableBuilder<GroupState?>(
+          valueListenable: _stateNotifier,
+          builder: (context, state, _) {
+            final messages = state?.messages ?? const <GroupMessage>[];
             return SafeArea(
               child: Padding(
                 padding: const EdgeInsets.all(16),
@@ -581,19 +595,13 @@ class _GroupMapPageState extends State<GroupMapPage>
                               style: FilledButton.styleFrom(
                                 backgroundColor: Colors.red,
                               ),
-                              onPressed: () async {
-                                await _sendCanned(entry.key);
-                                setSheetState(() {});
-                              },
+                              onPressed: () => _sendCanned(entry.key),
                               icon: const Icon(Icons.campaign),
                               label: Text(entry.value),
                             )
                           else
                             OutlinedButton(
-                              onPressed: () async {
-                                await _sendCanned(entry.key);
-                                setSheetState(() {});
-                              },
+                              onPressed: () => _sendCanned(entry.key),
                               child: Text(entry.value),
                             ),
                       ],
@@ -622,9 +630,9 @@ class _GroupMapPageState extends State<GroupMapPage>
       context: context,
       isScrollControlled: true,
       builder: (sheetContext) {
-        return StatefulBuilder(
-          builder: (context, setSheetState) {
-            final state = _state;
+        return ValueListenableBuilder<GroupState?>(
+          valueListenable: _stateNotifier,
+          builder: (context, state, _) {
             final now = DateTime.now();
             return SafeArea(
               child: Padding(
@@ -699,10 +707,7 @@ class _GroupMapPageState extends State<GroupMapPage>
                                   ? IconButton(
                                       icon: const Icon(Icons.person_remove),
                                       tooltip: 'メンバーを外す',
-                                      onPressed: () async {
-                                        await _removeMember(m);
-                                        setSheetState(() {});
-                                      },
+                                      onPressed: () => _removeMember(m),
                                     )
                                   : null,
                             );
@@ -789,12 +794,11 @@ class _GroupMapPageState extends State<GroupMapPage>
       ),
     );
     if (ok != true) return;
-    await _leave(closeSheet: true);
+    await _leave();
   }
 
   /// Leaves the group (locally regardless of the server result).
-  /// [closeSheet]: called from the members sheet, which is then popped.
-  Future<void> _leave({required bool closeSheet}) async {
+  Future<void> _leave() async {
     try {
       await widget.api.leaveGroup(widget.session.memberToken);
     } on ApiException {
@@ -803,7 +807,7 @@ class _GroupMapPageState extends State<GroupMapPage>
     if (_sessionEnded) return;
     _sessionEnded = true;
     await widget.store.clearSession();
-    if (closeSheet && mounted) Navigator.of(context).pop();
+    _closeModals();
     widget.onSessionEnded();
   }
 
@@ -836,7 +840,7 @@ class _GroupMapPageState extends State<GroupMapPage>
     if (_sessionEnded) return;
     _sessionEnded = true;
     await widget.store.clearSession();
-    if (mounted) Navigator.of(context).pop();
+    _closeModals();
     widget.onSessionEnded();
   }
 
