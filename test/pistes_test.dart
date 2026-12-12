@@ -434,7 +434,7 @@ void main() {
 
       setUpAll(() {
         raw = jsonDecode(
-          File(resort.pistesAsset).readAsStringSync(),
+          File(resort.pistesAsset!).readAsStringSync(),
         ) as Map<String, dynamic>;
         overlay = parseResortOverlay(raw);
       });
@@ -530,7 +530,7 @@ void main() {
 
     setUpAll(() {
       overlay = parseResortOverlay(
-        jsonDecode(File(kMadarao.pistesAsset).readAsStringSync())
+        jsonDecode(File(kMadarao.pistesAsset!).readAsStringSync())
             as Map<String, dynamic>,
       );
     });
@@ -610,7 +610,7 @@ void main() {
 
     setUpAll(() {
       overlay = parseResortOverlay(
-        jsonDecode(File(kShigaKogen.pistesAsset).readAsStringSync())
+        jsonDecode(File(kShigaKogen.pistesAsset!).readAsStringSync())
             as Map<String, dynamic>,
       );
     });

@@ -25,6 +25,10 @@ on conflict (id) do nothing;
 insert into public.resorts (id, name)
 values ('shiga_kogen', '志賀高原')
 on conflict (id) do nothing;
+-- migration-007-resort-tokyo_test.sql (dev-only test area, DEV_PANEL builds)
+insert into public.resorts (id, name)
+values ('tokyo_test', '東京（テスト）')
+on conflict (id) do nothing;
 
 create table if not exists public.groups (
   id uuid primary key default gen_random_uuid(),

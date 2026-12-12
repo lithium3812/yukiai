@@ -127,7 +127,7 @@ void main() {
 
     setUpAll(() {
       final raw = jsonDecode(
-        File(kMadarao.pistesAsset).readAsStringSync(),
+        File(kMadarao.pistesAsset!).readAsStringSync(),
       ) as Map<String, dynamic>;
       overlay = parseResortOverlay(raw);
       lines = advancedHatchLines(overlay);

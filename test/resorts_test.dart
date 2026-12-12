@@ -58,7 +58,8 @@ void main() {
       });
 
       test('pistes asset exists and is declared in pubspec.yaml', () {
-        expect(File(resort.pistesAsset).existsSync(), isTrue);
+        expect(resort.pistesAsset, isNotNull);
+        expect(File(resort.pistesAsset!).existsSync(), isTrue);
         expect(declaredAssets, contains(resort.pistesAsset));
       });
 
