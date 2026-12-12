@@ -370,8 +370,11 @@ ResortOverlay parseResortOverlay(Map<String, dynamic> geojson) {
   return ResortOverlay(areas: areas, lifts: lifts);
 }
 
-/// Loads [resort]'s bundled piste-area/lift overlay.
+/// Loads [resort]'s bundled piste-area/lift overlay; empty if the resort
+/// has no pistes asset (the dev-only Tokyo test area).
 Future<ResortOverlay> loadResortOverlay(Resort resort) async {
-  final raw = await rootBundle.loadString(resort.pistesAsset);
+  final asset = resort.pistesAsset;
+  if (asset == null) return ResortOverlay.empty;
+  final raw = await rootBundle.loadString(asset);
   return parseResortOverlay(jsonDecode(raw) as Map<String, dynamic>);
 }

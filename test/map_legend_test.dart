@@ -88,7 +88,7 @@ void main() {
 
   test('every difficulty in the bundled asset has a legend row', () {
     final raw = jsonDecode(
-      File(kMadarao.pistesAsset).readAsStringSync(),
+      File(kMadarao.pistesAsset!).readAsStringSync(),
     ) as Map<String, dynamic>;
     final difficulties = parseResortOverlay(raw).areas
         .map((a) => a.difficulty)
