@@ -918,11 +918,16 @@ class _GroupMapPageState extends State<GroupMapPage>
                 // Unknown resort (plan Q5): no bounds; recentred on the
                 // first member position once get_state answers.
                 ? MapOptions(
+                    // White, not flutter_map's default grey, so base
+                    // tiles that fail to load offline blend into the
+                    // near-white GSI blank map (ADR-012).
+                    backgroundColor: Colors.white,
                     initialCenter: kDegradedMapCenter,
                     initialZoom: kDegradedMapInitialZoom,
                     onLongPress: _onLongPress,
                   )
                 : MapOptions(
+                    backgroundColor: Colors.white,
                     // ADR-009: camera held inside the resort's bounds.
                     initialCenter: resort.center,
                     initialZoom: resort.initialZoom,
