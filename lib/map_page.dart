@@ -366,6 +366,8 @@ class _GroupMapPageState extends State<GroupMapPage>
       // H3: the time the fix was taken, not the time it is sent.
       at: fixTimestamp(position.timestamp, DateTime.now()),
     );
+    // Ignore a replayed/cached fix that is not newer than the last one.
+    if (!isFixNewer(at: fix.at, lastAt: _lastFix?.at)) return;
     _lastFix = fix;
     _pendingFix = fix;
     _pendingAccuracy = position.accuracy;

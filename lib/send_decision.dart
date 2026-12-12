@@ -80,3 +80,11 @@ bool isFixAccurateEnough({
 /// device clock would otherwise hold back the next send for up to 45 s.
 DateTime fixTimestamp(DateTime reported, DateTime now) =>
     reported.isAfter(now) ? now : reported;
+
+/// Whether a fix taken at [at] is newer than the last accepted fix
+/// ([lastAt], null before the first). Platforms can replay a cached fix
+/// (e.g. `getCurrentPosition` on the heartbeat, or a stream restart);
+/// such a fix is not after the last one and must not overwrite it or be
+/// sent as current (Gemini review #2).
+bool isFixNewer({required DateTime at, required DateTime? lastAt}) =>
+    lastAt == null || at.isAfter(lastAt);

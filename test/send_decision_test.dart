@@ -5,11 +5,8 @@ import 'package:yukiai/send_decision.dart';
 void main() {
   final t0 = DateTime(2026, 12, 15, 10, 0);
   // Madarao base area; +0.001 deg latitude is roughly 111 m.
-  PositionFix fixAt(DateTime at, {double latOffset = 0}) => PositionFix(
-    latitude: 36.8536 + latOffset,
-    longitude: 138.2850,
-    at: at,
-  );
+  PositionFix fixAt(DateTime at, {double latOffset = 0}) =>
+      PositionFix(latitude: 36.8536 + latOffset, longitude: 138.2850, at: at);
 
   group('shouldSendPosition', () {
     test('first fix always sends', () {
@@ -160,6 +157,32 @@ void main() {
     test('non-finite accuracy is rejected', () {
       expect(ok(double.nan), isFalse);
       expect(ok(double.infinity), isFalse);
+    });
+  });
+
+  group('isFixNewer', () {
+    final t = DateTime.utc(2026, 12, 12, 10);
+
+    test('the first fix is always newer', () {
+      expect(isFixNewer(at: t, lastAt: null), isTrue);
+    });
+
+    test('a later fix is newer', () {
+      expect(
+        isFixNewer(at: t.add(const Duration(seconds: 1)), lastAt: t),
+        isTrue,
+      );
+    });
+
+    test('a fix with the same time (replayed) is not newer', () {
+      expect(isFixNewer(at: t, lastAt: t), isFalse);
+    });
+
+    test('an older cached fix is not newer', () {
+      expect(
+        isFixNewer(at: t.subtract(const Duration(minutes: 6)), lastAt: t),
+        isFalse,
+      );
     });
   });
 }
