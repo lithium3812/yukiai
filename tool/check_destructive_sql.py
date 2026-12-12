@@ -7,10 +7,14 @@ A migration that can lose data must say so in its header:
 
 Flagged statements:
   - DROP TABLE / DROP SCHEMA (with or without IF EXISTS)
-  - ALTER TABLE ... DROP COLUMN (also a bare "drop column" clause)
-  - TRUNCATE
-  - DELETE FROM ... without a WHERE clause
-  - ALTER TABLE ... ALTER COLUMN ... [SET DATA] TYPE
+  - ALTER TABLE ... DROP [COLUMN] (also a bare "drop column" clause;
+    DROP CONSTRAINT and the ALTER COLUMN ... DROP DEFAULT/NOT NULL/
+    EXPRESSION/IDENTITY sub-clauses are not flagged)
+  - TRUNCATE (not the TRUNCATE privilege or trigger event: "... TRUNCATE ON")
+  - DELETE FROM ... without a WHERE clause at its own nesting level
+    (a WHERE elsewhere in the statement, e.g. after a data-modifying CTE,
+    does not count)
+  - ALTER TABLE ... ALTER [COLUMN] ... [SET DATA] TYPE
 
 Code objects (drop function/policy/trigger/index/view ... then create)
 are NOT flagged: replacing them loses no data.
@@ -19,7 +23,12 @@ The header is the leading run of comment/blank lines before the first
 statement; the reason must be non-empty. Comments and quoted strings
 are ignored when matching; the text inside dollar-quoted bodies IS
 scanned (a DO block runs at migration time), so a function body with an
-unconditional DELETE is flagged too and needs the header.
+unconditional DELETE is flagged too and needs the header. E'...' strings
+honour backslash escapes, and quotes inside a dollar-quoted body cannot
+run past its closing delimiter.
+
+Not inspected: dynamic SQL built from strings (EXECUTE 'drop table ...'
+in a DO block or function). Review such migrations by hand.
 
 Usage:
     python3 tool/check_destructive_sql.py [FILE_OR_DIR ...]
@@ -39,14 +48,30 @@ APPROVAL_RE = re.compile(r"^\s*--\s*destructive-approved:\s*(\S.*?)\s*$", re.I)
 
 _DOLLAR_TAG_RE = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)?\$")
 
+# A column name as it appears after strip_sql (quoted identifiers are kept).
+_IDENT = r'(?:"[^"]*"|[a-z_][a-z0-9_$]*)'
+
 RULES: list[tuple[str, re.Pattern[str]]] = [
     ("drop table", re.compile(r"\bdrop\s+table\b")),
     ("drop schema", re.compile(r"\bdrop\s+schema\b")),
-    ("drop column", re.compile(r"\bdrop\s+column\b")),
-    ("truncate", re.compile(r"^\s*truncate\b|\btruncate\s+(table\s+)?[a-z_\"]")),
+    (
+        "drop column",
+        re.compile(
+            r"\bdrop\s+column\b"
+            # COLUMN is optional in ALTER TABLE ... DROP [COLUMN] name.
+            r"|\balter\s+table\b[^;]*?[\s,]drop\s+"
+            r"(?!constraint\b|not\s+null\b|default\b|expression\b|identity\b)"
+        ),
+    ),
+    (
+        "truncate",
+        re.compile(r"^\s*truncate\b|\btruncate\s+(table\s+)?(?!on\b)[a-z_\"]"),
+    ),
     (
         "alter column type",
-        re.compile(r"\balter\s+column\s+\S+\s+(set\s+data\s+)?type\b"),
+        re.compile(
+            rf"\balter\s+(column\s+)?{_IDENT}\s+(set\s+data\s+)?type\b"
+        ),
     ),
 ]
 _DELETE_RE = re.compile(r"\bdelete\s+from\b")
@@ -75,7 +100,9 @@ def strip_sql(text: str) -> str:
     """Blank out comments and single/double-quoted text, keep newlines.
 
     Dollar-quote delimiters are blanked but their content is kept, so
-    statements inside DO blocks and function bodies are still seen.
+    statements inside DO blocks and function bodies are still seen. The
+    content is stripped on its own, so an unbalanced quote inside it
+    (a dollar-quoted literal like $$don't$$) cannot swallow later SQL.
     Output has the same length and line structure as the input.
     """
     out: list[str] = []
@@ -83,6 +110,9 @@ def strip_sql(text: str) -> str:
 
     def blank(s: str) -> str:
         return "".join("\n" if c == "\n" else " " for c in s)
+
+    def after_ident(k: int) -> bool:
+        return k > 0 and (text[k - 1].isalnum() or text[k - 1] in "_$")
 
     while i < n:
         c = text[i]
@@ -103,8 +133,15 @@ def strip_sql(text: str) -> str:
             out.append(blank(text[i:j]))
             i = j
         elif c in ("'", '"'):
+            # E'...' (escape string): backslash escapes the next char.
+            escapes = (
+                c == "'" and i > 0 and text[i - 1] in "eE" and not after_ident(i - 1)
+            )
             j = i + 1
             while j < n:
+                if escapes and text[j] == "\\":
+                    j += 2
+                    continue
                 if text[j] == c:
                     if j + 1 < n and text[j + 1] == c:  # doubled quote
                         j += 2
@@ -112,14 +149,23 @@ def strip_sql(text: str) -> str:
                     j += 1
                     break
                 j += 1
+            j = min(j, n)
             # Keep identifiers ("..."), blank string literals ('...').
             out.append(text[i:j] if c == '"' else blank(text[i:j]))
             i = j
         elif c == "$":
             m = _DOLLAR_TAG_RE.match(text, i)
-            if m and not (i > 0 and (text[i - 1].isalnum() or text[i - 1] == "_")):
-                out.append(" " * len(m.group(0)))
-                i = m.end()
+            if m and not after_ident(i):
+                tag = m.group(0)
+                close = text.find(tag, m.end())
+                body_end = n if close == -1 else close
+                out.append(" " * len(tag))
+                out.append(strip_sql(text[m.end():body_end]))
+                if close != -1:
+                    out.append(" " * len(tag))
+                    i = close + len(tag)
+                else:
+                    i = n
             else:
                 out.append(c)
                 i += 1
@@ -159,6 +205,22 @@ def header_approval(text: str) -> str | None:
     return None
 
 
+def _where_at_same_level(stmt: str, start: int) -> bool:
+    """True if WHERE follows `start` at the same parenthesis depth, before
+    the group containing `start` closes (so the WHERE belongs to it)."""
+    depth = 0
+    chars: list[str] = []
+    for ch in stmt[start:]:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth < 0:
+                break
+        chars.append(ch if depth == 0 and ch not in "()" else " ")
+    return _WHERE_RE.search("".join(chars)) is not None
+
+
 def check_text(text: str, path: str = "<sql>") -> Result:
     findings: list[Finding] = []
     for line, stmt in split_statements(strip_sql(text)):
@@ -166,7 +228,7 @@ def check_text(text: str, path: str = "<sql>") -> Result:
             if rx.search(stmt):
                 findings.append(Finding(name, line, stmt[:120]))
         for m in _DELETE_RE.finditer(stmt):
-            if not _WHERE_RE.search(stmt, m.end()):
+            if not _where_at_same_level(stmt, m.end()):
                 findings.append(Finding("delete without where", line, stmt[:120]))
                 break
     return Result(path, findings, header_approval(text))

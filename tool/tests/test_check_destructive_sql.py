@@ -69,6 +69,46 @@ class FlagsDestructive(unittest.TestCase):
         sql = "create function f() returns void language sql as $fn$ truncate t $fn$;"
         self.assertEqual(rules(sql), ["truncate"])
 
+    def test_drop_without_column_keyword(self):
+        self.assertEqual(rules("alter table t drop col;"), ["drop column"])
+        self.assertEqual(rules("ALTER TABLE t DROP IF EXISTS col CASCADE;"), ["drop column"])
+        self.assertEqual(rules('alter table t drop "my col";'), ["drop column"])
+        self.assertEqual(
+            rules("alter table t alter column a drop not null, drop b;"),
+            ["drop column"],
+        )
+
+    def test_alter_type_without_column_keyword(self):
+        self.assertEqual(rules("alter table t alter col type bigint;"), ["alter column type"])
+        self.assertEqual(
+            rules('alter table t alter "my col" set data type text;'),
+            ["alter column type"],
+        )
+
+    def test_escape_string_does_not_hide_later_sql(self):
+        self.assertEqual(rules("select E'it\\'s'; drop table x;"), ["drop table"])
+        self.assertEqual(rules("select e'a\\\\'; drop table x;"), ["drop table"])
+
+    def test_apostrophe_in_dollar_quote_does_not_hide_later_sql(self):
+        self.assertEqual(rules("select $$don't$$; drop table x;"), ["drop table"])
+        self.assertEqual(
+            rules("comment on table t is $c$it's$c$;\ntruncate t;"), ["truncate"]
+        )
+
+    def test_delete_in_cte_with_later_where(self):
+        sql = ("with d as (delete from members) "
+               "select 1 from resorts where id = 'x';")
+        self.assertEqual(rules(sql), ["delete without where"])
+
+    def test_delete_in_cte_with_own_where_is_fine(self):
+        sql = ("with d as (delete from members where id = 'x' returning id) "
+               "select count(*) from d;")
+        self.assertEqual(rules(sql), [])
+
+    def test_delete_where_with_subquery_is_fine(self):
+        sql = "delete from t where id in (select id from u where u.x);"
+        self.assertEqual(rules(sql), [])
+
     def test_line_number(self):
         sql = "-- header\ncreate table a (id int);\n\ndrop table b;\n"
         (f,) = cds.check_text(sql).findings
@@ -109,6 +149,22 @@ class IgnoresSafe(unittest.TestCase):
         $$;
         """
         self.assertEqual(rules(sql), [])
+
+    def test_truncate_privilege_and_trigger_event(self):
+        sql = """
+        grant truncate on public.groups to service_role;
+        revoke truncate on public.groups from anon;
+        revoke select, truncate on public.groups from authenticated;
+        create trigger t before truncate on public.groups
+          for each statement execute function f();
+        """
+        self.assertEqual(rules(sql), [])
+
+    def test_alter_type_statement_is_not_column_type(self):
+        self.assertEqual(rules("alter type public.mood add value 'ok';"), [])
+
+    def test_escape_string_contents_ignored(self):
+        self.assertEqual(rules("select E'drop table x; it\\'s';"), [])
 
     def test_date_trunc_is_not_truncate(self):
         self.assertEqual(rules("select date_trunc('day', now());"), [])

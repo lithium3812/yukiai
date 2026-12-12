@@ -23,13 +23,21 @@ only to show how production got to the baseline.
    (or `supabase migration new add_group_color`). Never edit a migration
    that has already been merged; fix forward with a new file.
 2. Follow the existing rules: RPC-only access (security-definer functions
-   + explicit `grant execute ... to anon`), RLS on every table, one
+   + explicit `grant execute ... to anon`; helpers that are not API get
+   `revoke execute ... from public, anon, authenticated`, because
+   Supabase's default privileges grant EXECUTE to anon/authenticated
+   directly), RLS on every table, one
    signature per RPC (drop the old signature and create the new one in
    the same migration, or add a `_v2`), and expand -> migrate -> contract
    across PRs because old app builds stay in the field.
-3. Open a PR. `db-ci` builds an empty local database from all migrations,
-   replays the baseline once more, runs `tests/smoke.sql`, and runs the
-   destructive gate. Extend `tests/smoke.sql` when you add or change RPCs.
+3. Open a PR. `db-ci` builds an empty local database from the baseline,
+   replays the baseline once more (idempotency, checked before any later
+   migration is applied), applies the remaining migrations with
+   `supabase migration up`, runs `tests/smoke.sql`, and runs the
+   destructive gate. It also fails if `seed.sql` contains any SQL
+   statement. Extend `tests/smoke.sql` when you add or change RPCs; it
+   asserts that anon can execute exactly the RPC allowlist, so a new RPC
+   must be added to `v_rpcs` there.
 4. After merge, the deploy workflow applies it to production
    (`supabase db push`; Phase 2, not live yet). The database must be
    deployed before any app build that depends on the change.
@@ -39,10 +47,11 @@ only to show how production got to the baseline.
 `tool/check_destructive_sql.py` (run in `db-ci`) fails if a migration
 contains
 
-- `drop table`, `drop schema`, `drop column`,
-- `truncate`,
-- `delete from` without `where`,
-- `alter column ... type` / `set data type`,
+- `drop table`, `drop schema`, `alter table ... drop [column]`,
+- `truncate` (not the `truncate` privilege or trigger event),
+- `delete from` without its own `where` (a `where` elsewhere in the
+  statement, e.g. after a data-modifying CTE, does not count),
+- `alter [column] ... type` / `set data type`,
 
 unless the file's header (the comment lines before the first statement)
 contains
@@ -52,7 +61,8 @@ contains
 ```
 
 Replacing code objects (`drop function/policy/trigger/index/view` then
-create) is not flagged. Approved files are printed as `APPROVED <file>`;
+create) is not flagged. Dynamic SQL (`execute '...'` in a DO block or
+function) is not inspected; review it by hand. Approved files are printed as `APPROVED <file>`;
 the deploy workflow (Phase 2) does not auto-apply them and needs a manual
 run with a typed confirmation instead. Self-tests:
 `python3 -m unittest discover -s tool/tests -p 'test_check_destructive_sql.py'`.

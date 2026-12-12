@@ -7,5 +7,8 @@
 -- migrations alone matches production. supabase/tests/smoke.sql creates
 -- its own groups inside a rolled-back transaction and needs no fixtures.
 --
--- If local-only fixtures are ever added here, use `on conflict do
--- nothing` and never insert or change public.resorts rows.
+-- Keep this file comments-only: db-ci fails if it contains any SQL
+-- statement, because CI's from-zero build runs it but production never
+-- does, so rows here could mask a migration-only bug or skew the counts
+-- in tests/smoke.sql. Local fixtures belong in a separate file you load
+-- by hand.

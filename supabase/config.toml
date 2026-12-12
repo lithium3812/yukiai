@@ -35,8 +35,10 @@ enabled = true
 sql_paths = ["./seed.sql"]
 
 [auth]
-# No accounts in Yukiai (ADR-005); the stack still needs the auth schema
-# and roles, so keep the service on for local runs.
+# No accounts in Yukiai (ADR-005). The anon/authenticated roles and the
+# auth schema come from the Postgres image, not GoTrue, so db-ci runs
+# without it (-x gotrue). Kept on for local runs so `supabase start`
+# gives the full stack (API + Studio) by default.
 enabled = true
 site_url = "http://127.0.0.1:3000"
 enable_signup = false

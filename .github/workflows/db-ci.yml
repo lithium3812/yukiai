@@ -33,6 +33,7 @@ env:
   SUPABASE_CLI_VERSION: "3.6.0"
   # Local stack only (default local credentials, not a secret).
   LOCAL_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+  BASELINE: supabase/migrations/20261212000000_baseline.sql
 
 jobs:
   destructive-gate:
@@ -60,9 +61,36 @@ jobs:
         with:
           version: ${{ env.SUPABASE_CLI_VERSION }}
 
-      - name: Start local Supabase (applies migrations + seed.sql)
-        # Only Postgres is needed; the excluded services are not used by
-        # the SQL tests and slow the start down.
+      - name: seed.sql must stay statement-free
+        # supabase start runs seed.sql; production never does. Rows there
+        # could mask a migration-only bug or skew smoke.sql counts, so CI
+        # rejects any SQL statement in it (comments only).
+        run: |
+          python3 - <<'PY'
+          import sys
+          sys.path.insert(0, "tool")
+          from check_destructive_sql import strip_sql
+          text = open("supabase/seed.sql", encoding="utf-8").read()
+          if strip_sql(text).replace(";", "").strip():
+              sys.exit("supabase/seed.sql contains SQL; CI requires it to be "
+                       "comments only (see the note in the file).")
+          PY
+
+      - name: Hold back migrations after the baseline
+        # The baseline replay below must run against the baseline-only
+        # state: replaying it after later migrations would fail on, or
+        # silently revert, their changes. The held-back files are applied
+        # with "migration up" after the replay.
+        run: |
+          mkdir -p "$RUNNER_TEMP/later-migrations"
+          find supabase/migrations -maxdepth 1 -name '*.sql' ! -path "$BASELINE" \
+            -exec mv -t "$RUNNER_TEMP/later-migrations" {} +
+          ls supabase/migrations "$RUNNER_TEMP/later-migrations"
+
+      - name: Start local Supabase (applies the baseline + seed.sql)
+        # Only Postgres is needed. GoTrue is excluded: the Postgres image
+        # itself creates the anon/authenticated roles and the auth schema;
+        # GoTrue only adds the auth.* tables, which Yukiai does not use.
         run: >
           supabase start
           -x gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
@@ -70,12 +98,18 @@ jobs:
       - name: Ensure psql
         run: command -v psql || (sudo apt-get update && sudo apt-get install -y postgresql-client)
 
+      - name: Replay baseline (must be idempotent)
+        run: psql "$LOCAL_DB_URL" -v ON_ERROR_STOP=1 -q -f "$BASELINE"
+
+      - name: Apply the held-back migrations
+        run: |
+          find "$RUNNER_TEMP/later-migrations" -maxdepth 1 -name '*.sql' \
+            -exec mv -t supabase/migrations {} +
+          supabase migration up --local
+
       - name: Applied migrations (informational)
         continue-on-error: true
         run: supabase migration list --local
-
-      - name: Replay baseline (must be idempotent)
-        run: psql "$LOCAL_DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261212000000_baseline.sql
 
       - name: Smoke tests
         run: psql "$LOCAL_DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/smoke.sql

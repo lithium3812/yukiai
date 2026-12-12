@@ -15,6 +15,18 @@ do $$
 declare
   v_missing text;
   v_job record;
+  -- The public RPC API: the only functions anon may execute.
+  v_rpcs text[] := array[
+    'public.create_group(text, text, text)',
+    'public.join_group(text, text, text)',
+    'public.update_position(text, double precision, double precision, double precision, timestamptz)',
+    'public.get_state(text)',
+    'public.set_meeting_pin(text, double precision, double precision)',
+    'public.clear_meeting_pin(text)',
+    'public.send_message(text, int)',
+    'public.remove_member(text, uuid)',
+    'public.leave_group(text)',
+    'public.end_group(text)'];
 begin
   -- Reference rows from the baseline.
   if (select count(*) from public.resorts
@@ -38,9 +50,10 @@ begin
   end if;
   select schedule, command, active into v_job
   from cron.job where jobname = 'prune-position-history';
-  if v_job.schedule <> '17 3 * * *'
+  if v_job.schedule is distinct from '17 3 * * *'
      or v_job.command not like '%public._prune_position_history()%'
-     or not v_job.active then
+     or v_job.command is null
+     or v_job.active is not true then
     raise exception 'FAIL: prune job wrong: % / % / %',
       v_job.schedule, v_job.command, v_job.active;
   end if;
@@ -58,20 +71,56 @@ begin
 
   -- The RPC API is executable by anon.
   select string_agg(f, ', ') into v_missing
-  from unnest(array[
-    'public.create_group(text, text, text)',
-    'public.join_group(text, text, text)',
-    'public.update_position(text, double precision, double precision, double precision, timestamptz)',
-    'public.get_state(text)',
-    'public.set_meeting_pin(text, double precision, double precision)',
-    'public.clear_meeting_pin(text)',
-    'public.send_message(text, int)',
-    'public.remove_member(text, uuid)',
-    'public.leave_group(text)',
-    'public.end_group(text)']) f
+  from unnest(v_rpcs) f
   where not has_function_privilege('anon', f, 'execute');
   if v_missing is not null then
     raise exception 'FAIL: anon cannot execute: %', v_missing;
+  end if;
+
+  -- ...and nothing else in public: anon/authenticated must not execute
+  -- internal helpers (_member_by_token, _prune_position_history, ...).
+  -- Supabase's default privileges grant EXECUTE on new public functions
+  -- to anon/authenticated directly, so "revoke ... from public" alone
+  -- does not remove it. Extension-owned functions are ignored.
+  select string_agg(format('%s: %s', r.rolname, p.oid::regprocedure), ', ')
+    into v_missing
+  from pg_proc p
+  join pg_namespace n on n.oid = p.pronamespace
+  cross join (values ('anon'::name), ('authenticated'::name)) r(rolname)
+  where n.nspname = 'public'
+    and not exists (select 1 from pg_depend d
+                    where d.classid = 'pg_proc'::regclass and d.objid = p.oid
+                      and d.deptype = 'e')
+    and has_function_privilege(r.rolname, p.oid, 'execute')
+    and p.oid <> all (select f::regprocedure::oid from unnest(v_rpcs) f);
+  if v_missing is not null then
+    raise exception 'FAIL: non-RPC functions executable: %', v_missing;
+  end if;
+
+  -- Every SECURITY DEFINER function in public pins its search_path.
+  select string_agg(p.oid::regprocedure::text, ', ') into v_missing
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public' and p.prosecdef
+    and not exists (select 1 from unnest(p.proconfig) c
+                    where c like 'search_path=%');
+  if v_missing is not null then
+    raise exception 'FAIL: security definer without pinned search_path: %', v_missing;
+  end if;
+
+  -- No table/view in public grants any privilege (table- or column-level)
+  -- to anon/authenticated; RPCs are the only way in.
+  select string_agg(format('%s %s %s', r, c.relname, priv), ', ') into v_missing
+  from pg_class c
+  join pg_namespace n on n.oid = c.relnamespace
+  cross join unnest(array['anon', 'authenticated']::name[]) r
+  cross join unnest(array['select', 'insert', 'update', 'delete', 'truncate',
+                          'references', 'trigger']) priv
+  where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm', 'f')
+    and (has_table_privilege(r, c.oid, priv)
+         or (priv in ('select', 'insert', 'update', 'references')
+             and has_any_column_privilege(r, c.oid, priv)));
+  if v_missing is not null then
+    raise exception 'FAIL: table privileges granted: %', v_missing;
   end if;
 
   -- One signature per RPC (PostgREST must not see overloads).
@@ -130,11 +179,11 @@ begin
   end if;
   v_token := r->>'group_token';
   v_host := r->>'member_token';
-  if v_token !~ '^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{12}$' then
+  if v_token is null or v_token !~ '^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{12}$' then
     raise exception 'FAIL: invite token format: %', v_token;
   end if;
   v_exp := (r->>'expires_at')::timestamptz;
-  if v_exp <= now() or v_exp > now() + interval '29 hours'
+  if v_exp is null or v_exp <= now() or v_exp > now() + interval '29 hours'
      or extract(hour from v_exp at time zone 'Asia/Tokyo') <> 5
      or extract(minute from v_exp at time zone 'Asia/Tokyo') <> 0 then
     raise exception 'FAIL: expiry is not the next 05:00 JST: %', v_exp;
@@ -190,10 +239,10 @@ begin
   if r ? 'error'
      or r->>'resort_id' is distinct from 'shiga_kogen'
      or (r->'me'->>'is_host')::boolean is not true
-     or jsonb_array_length(r->'members') <> 2
-     or r->'meeting_pin' = 'null'::jsonb
-     or jsonb_array_length(r->'messages') <> 1
-     or (r->'messages'->0->>'code')::int <> 3
+     or jsonb_array_length(r->'members') is distinct from 2
+     or coalesce(r->'meeting_pin', 'null'::jsonb) = 'null'::jsonb
+     or jsonb_array_length(r->'messages') is distinct from 1
+     or (r->'messages'->0->>'code')::int is distinct from 3
      or r->'messages'->0->>'name' is distinct from 'Guest' then
     raise exception 'FAIL: get_state: %', r;
   end if;
@@ -203,9 +252,11 @@ begin
     raise exception 'FAIL: guest position not in get_state: %', r;
   end if;
 
+  -- Cleared pin: key present with JSON null (a missing key fails too).
   r := public.clear_meeting_pin(v_guest);
-  if public.get_state(v_guest)->'meeting_pin' <> 'null'::jsonb then
-    raise exception 'FAIL: clear_meeting_pin';
+  if r->>'ok' is distinct from 'true'
+     or public.get_state(v_guest)->'meeting_pin' is distinct from 'null'::jsonb then
+    raise exception 'FAIL: clear_meeting_pin: %', r;
   end if;
 
   -- Host-only actions.
@@ -280,7 +331,7 @@ begin
   values (v_guest_id, 36.0, 138.0, now() - interval '31 days'),
          (v_guest_id, 36.0, 138.0, now() - interval '29 days');
   v_deleted := public._prune_position_history();
-  if v_deleted <> 1 then
+  if v_deleted is distinct from 1 then
     raise exception 'FAIL: prune deleted % rows, expected 1', v_deleted;
   end if;
   if exists (select 1 from public.position_history
@@ -309,7 +360,7 @@ begin
      or public.get_state(v_guest)->>'error' is distinct from 'invalid_member' then
     raise exception 'FAIL: leave_group: %', r;
   end if;
-  if jsonb_array_length(public.get_state(v_host)->'members') <> 1 then
+  if jsonb_array_length(public.get_state(v_host)->'members') is distinct from 1 then
     raise exception 'FAIL: guest still listed after leaving';
   end if;
   r := public.end_group(v_host);
