@@ -12,6 +12,7 @@ import 'freshness.dart';
 import 'invite.dart';
 import 'hatch.dart';
 import 'lift_direction.dart';
+import 'lifecycle_polling.dart';
 import 'lift_labels.dart';
 import 'map_legend.dart';
 import 'map_style_tuning.dart';
@@ -85,6 +86,10 @@ class _GroupMapPageState extends State<GroupMapPage>
   MapStyleTuning _tuning = MapStyleTuning.defaults;
 
   Timer? _refreshTimer;
+
+  /// Last reported app lifecycle state; gates the get_state poll
+  /// ([shouldPollState]).
+  AppLifecycleState? _lifecycleState;
   StreamSubscription<Position>? _positionSub;
   PositionFix? _lastSent;
 
@@ -121,10 +126,12 @@ class _GroupMapPageState extends State<GroupMapPage>
     } else {
       _loadOverlay(resort);
     }
+    _lifecycleState = WidgetsBinding.instance.lifecycleState;
     _refresh();
     _startLocation();
     _refreshTimer = Timer.periodic(const Duration(seconds: 20), (_) {
-      _refresh();
+      // Friends' positions only while visible; sending keeps running.
+      if (shouldPollState(_lifecycleState)) _refresh();
       _trySend(); // retry a fix that failed to send (e.g. was offline)
       _heartbeat(); // stationary: no new fixes arrive from the stream
     });
@@ -193,7 +200,9 @@ class _GroupMapPageState extends State<GroupMapPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _lifecycleState = state;
     if (state == AppLifecycleState.resumed) {
+      // Polling was paused in the background: catch up immediately.
       _refresh();
       _heartbeat();
     }
@@ -301,7 +310,10 @@ class _GroupMapPageState extends State<GroupMapPage>
         foregroundNotificationConfig: const ForegroundNotificationConfig(
           notificationTitle: 'Yukiai',
           notificationText: 'グループに現在地を共有しています',
-          enableWakeLock: true,
+          // No partial CPU wake lock for the whole session (Gemini
+          // review #1): the foreground service and fused provider wake
+          // the CPU for each fix without blocking deep sleep between.
+          enableWakeLock: false,
         ),
       );
     } else if (Platform.isIOS) {
