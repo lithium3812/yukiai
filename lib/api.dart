@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:supabase_flutter/supabase_flutter.dart' hide Session;
 
 import 'device_id.dart';
@@ -90,6 +92,24 @@ Map<String, dynamic> createGroupParams(
   'p_resort_id': resortId,
 };
 
+/// Upper bound on a single RPC round trip. Without it a stalled request
+/// (e.g. a dead connection on the lift) would keep callers such as the
+/// position sender's `_sending` flag set indefinitely (Gemini review).
+const kRpcTimeout = Duration(seconds: 15);
+
+/// Runs one RPC [call] with a [timeout]. Any transport failure, including
+/// the timeout, is reported as `ApiException('network')`.
+Future<dynamic> runRpc(
+  Future<dynamic> Function() call, {
+  Duration timeout = kRpcTimeout,
+}) async {
+  try {
+    return await call().timeout(timeout);
+  } catch (_) {
+    throw const ApiException('network');
+  }
+}
+
 /// Thin wrapper over the Supabase RPC functions that make up the
 /// backend contract. All data access goes through here.
 class MeetupApi {
@@ -106,12 +126,9 @@ class MeetupApi {
     String function,
     Map<String, dynamic> params,
   ) async {
-    final dynamic result;
-    try {
-      result = await _rpc.rpc(function, params: params);
-    } catch (_) {
-      throw const ApiException('network');
-    }
+    final dynamic result = await runRpc(
+      () => _rpc.rpc(function, params: params),
+    );
     if (result is Map<String, dynamic>) {
       final error = result['error'];
       if (error is String) throw ApiException(error);

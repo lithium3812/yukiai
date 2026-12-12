@@ -23,6 +23,36 @@ void main() {
       );
     });
 
+    test('extracts the token from a link query parameter', () {
+      expect(
+        extractInviteToken('https://example.com/join?code=Ab3dEf6hJk12&x=1'),
+        'Ab3dEf6hJk12',
+      );
+    });
+
+    test('does not slice a token out of a longer word in a URL', () {
+      // "supercalifragilistic" is 20 alphanumerics: without boundaries its
+      // first 12 characters would be taken as the token.
+      expect(
+        extractInviteToken(
+          'https://supercalifragilistic.example.com/join/Ab3dEf6hJk12',
+        ),
+        'Ab3dEf6hJk12',
+      );
+    });
+
+    test('a 13+ character run is not a token', () {
+      expect(extractInviteToken('Ab3dEf6hJk12X'), isNull);
+      expect(
+        extractInviteToken('https://example.com/abcdefghijklmnop'),
+        isNull,
+      );
+    });
+
+    test('a token next to Japanese text is still found', () {
+      expect(extractInviteToken('コード:Ab3dEf6hJk12です'), 'Ab3dEf6hJk12');
+    });
+
     test('trims surrounding whitespace', () {
       expect(extractInviteToken('  Ab3dEf6hJk12\n'), 'Ab3dEf6hJk12');
     });

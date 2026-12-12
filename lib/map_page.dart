@@ -12,6 +12,7 @@ import 'freshness.dart';
 import 'invite.dart';
 import 'hatch.dart';
 import 'lift_direction.dart';
+import 'lifecycle_polling.dart';
 import 'lift_labels.dart';
 import 'map_legend.dart';
 import 'map_style_tuning.dart';
@@ -67,7 +68,10 @@ class _GroupMapPageState extends State<GroupMapPage>
     with WidgetsBindingObserver {
   final MapController _mapController = MapController();
 
-  GroupState? _state;
+  /// Latest get_state result. A notifier so open bottom sheets (messages,
+  /// members) rebuild on every refresh, not only on their own actions.
+  final ValueNotifier<GroupState?> _stateNotifier = ValueNotifier(null);
+  GroupState? get _state => _stateNotifier.value;
   ResortOverlay _overlay = ResortOverlay.empty;
 
   /// Advanced-piste hatch, computed once when the overlay loads.
@@ -85,6 +89,10 @@ class _GroupMapPageState extends State<GroupMapPage>
   MapStyleTuning _tuning = MapStyleTuning.defaults;
 
   Timer? _refreshTimer;
+
+  /// Last reported app lifecycle state; gates the get_state poll
+  /// ([shouldPollState]).
+  AppLifecycleState? _lifecycleState;
   StreamSubscription<Position>? _positionSub;
   PositionFix? _lastSent;
 
@@ -121,10 +129,12 @@ class _GroupMapPageState extends State<GroupMapPage>
     } else {
       _loadOverlay(resort);
     }
+    _lifecycleState = WidgetsBinding.instance.lifecycleState;
     _refresh();
     _startLocation();
     _refreshTimer = Timer.periodic(const Duration(seconds: 20), (_) {
-      _refresh();
+      // Friends' positions only while visible; sending keeps running.
+      if (shouldPollState(_lifecycleState)) _refresh();
       _trySend(); // retry a fix that failed to send (e.g. was offline)
       _heartbeat(); // stationary: no new fixes arrive from the stream
     });
@@ -166,7 +176,7 @@ class _GroupMapPageState extends State<GroupMapPage>
         ],
       ),
     );
-    if (leave == true) await _leave(closeSheet: false);
+    if (leave == true) await _leave();
   }
 
   /// Unknown-resort mode: there are no resort bounds or centre, so move
@@ -188,12 +198,15 @@ class _GroupMapPageState extends State<GroupMapPage>
     _refreshTimer?.cancel();
     _positionSub?.cancel();
     _mapController.dispose();
+    _stateNotifier.dispose();
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _lifecycleState = state;
     if (state == AppLifecycleState.resumed) {
+      // Polling was paused in the background: catch up immediately.
       _refresh();
       _heartbeat();
     }
@@ -215,7 +228,7 @@ class _GroupMapPageState extends State<GroupMapPage>
       if (!mounted || _sessionEnded) return;
       _detectChanges(state);
       setState(() {
-        _state = state;
+        _stateNotifier.value = state;
         _loading = false;
       });
       _centreDegradedMap(state);
@@ -275,8 +288,17 @@ class _GroupMapPageState extends State<GroupMapPage>
     if (_sessionEnded) return;
     _sessionEnded = true;
     await widget.store.clearSession();
+    _closeModals();
     _snack(e.friendlyMessage);
     widget.onSessionEnded();
+  }
+
+  /// Pops every dialog and bottom sheet above this page so none is left
+  /// floating over HomePage once the session ends. Stops at the first
+  /// non-popup route, so the page's own (root) route is never popped.
+  void _closeModals() {
+    if (!mounted) return;
+    Navigator.of(context).popUntil((route) => route is! PopupRoute);
   }
 
   // ------------------------------------------------------------------
@@ -301,7 +323,10 @@ class _GroupMapPageState extends State<GroupMapPage>
         foregroundNotificationConfig: const ForegroundNotificationConfig(
           notificationTitle: 'Yukiai',
           notificationText: 'グループに現在地を共有しています',
-          enableWakeLock: true,
+          // No partial CPU wake lock for the whole session (Gemini
+          // review #1): the foreground service and fused provider wake
+          // the CPU for each fix without blocking deep sleep between.
+          enableWakeLock: false,
         ),
       );
     } else if (Platform.isIOS) {
@@ -328,12 +353,21 @@ class _GroupMapPageState extends State<GroupMapPage>
   }
 
   void _onFix(Position position) {
+    // Drop coarse fixes; the last good one stays (and ages) instead.
+    if (!isFixAccurateEnough(
+      accuracy: position.accuracy,
+      hasAccuracy: position.hasAccuracy,
+    )) {
+      return;
+    }
     final fix = PositionFix(
       latitude: position.latitude,
       longitude: position.longitude,
       // H3: the time the fix was taken, not the time it is sent.
       at: fixTimestamp(position.timestamp, DateTime.now()),
     );
+    // Ignore a replayed/cached fix that is not newer than the last one.
+    if (!isFixNewer(at: fix.at, lastAt: _lastFix?.at)) return;
     _lastFix = fix;
     _pendingFix = fix;
     _pendingAccuracy = position.accuracy;
@@ -522,9 +556,10 @@ class _GroupMapPageState extends State<GroupMapPage>
       context: context,
       isScrollControlled: true,
       builder: (sheetContext) {
-        return StatefulBuilder(
-          builder: (context, setSheetState) {
-            final messages = _state?.messages ?? const <GroupMessage>[];
+        return ValueListenableBuilder<GroupState?>(
+          valueListenable: _stateNotifier,
+          builder: (context, state, _) {
+            final messages = state?.messages ?? const <GroupMessage>[];
             return SafeArea(
               child: Padding(
                 padding: const EdgeInsets.all(16),
@@ -562,19 +597,13 @@ class _GroupMapPageState extends State<GroupMapPage>
                               style: FilledButton.styleFrom(
                                 backgroundColor: Colors.red,
                               ),
-                              onPressed: () async {
-                                await _sendCanned(entry.key);
-                                setSheetState(() {});
-                              },
+                              onPressed: () => _sendCanned(entry.key),
                               icon: const Icon(Icons.campaign),
                               label: Text(entry.value),
                             )
                           else
                             OutlinedButton(
-                              onPressed: () async {
-                                await _sendCanned(entry.key);
-                                setSheetState(() {});
-                              },
+                              onPressed: () => _sendCanned(entry.key),
                               child: Text(entry.value),
                             ),
                       ],
@@ -603,9 +632,9 @@ class _GroupMapPageState extends State<GroupMapPage>
       context: context,
       isScrollControlled: true,
       builder: (sheetContext) {
-        return StatefulBuilder(
-          builder: (context, setSheetState) {
-            final state = _state;
+        return ValueListenableBuilder<GroupState?>(
+          valueListenable: _stateNotifier,
+          builder: (context, state, _) {
             final now = DateTime.now();
             return SafeArea(
               child: Padding(
@@ -680,10 +709,7 @@ class _GroupMapPageState extends State<GroupMapPage>
                                   ? IconButton(
                                       icon: const Icon(Icons.person_remove),
                                       tooltip: 'メンバーを外す',
-                                      onPressed: () async {
-                                        await _removeMember(m);
-                                        setSheetState(() {});
-                                      },
+                                      onPressed: () => _removeMember(m),
                                     )
                                   : null,
                             );
@@ -770,12 +796,11 @@ class _GroupMapPageState extends State<GroupMapPage>
       ),
     );
     if (ok != true) return;
-    await _leave(closeSheet: true);
+    await _leave();
   }
 
   /// Leaves the group (locally regardless of the server result).
-  /// [closeSheet]: called from the members sheet, which is then popped.
-  Future<void> _leave({required bool closeSheet}) async {
+  Future<void> _leave() async {
     try {
       await widget.api.leaveGroup(widget.session.memberToken);
     } on ApiException {
@@ -784,7 +809,7 @@ class _GroupMapPageState extends State<GroupMapPage>
     if (_sessionEnded) return;
     _sessionEnded = true;
     await widget.store.clearSession();
-    if (closeSheet && mounted) Navigator.of(context).pop();
+    _closeModals();
     widget.onSessionEnded();
   }
 
@@ -817,7 +842,7 @@ class _GroupMapPageState extends State<GroupMapPage>
     if (_sessionEnded) return;
     _sessionEnded = true;
     await widget.store.clearSession();
-    if (mounted) Navigator.of(context).pop();
+    _closeModals();
     widget.onSessionEnded();
   }
 
@@ -893,11 +918,16 @@ class _GroupMapPageState extends State<GroupMapPage>
                 // Unknown resort (plan Q5): no bounds; recentred on the
                 // first member position once get_state answers.
                 ? MapOptions(
+                    // White, not flutter_map's default grey, so base
+                    // tiles that fail to load offline blend into the
+                    // near-white GSI blank map (ADR-012).
+                    backgroundColor: Colors.white,
                     initialCenter: kDegradedMapCenter,
                     initialZoom: kDegradedMapInitialZoom,
                     onLongPress: _onLongPress,
                   )
                 : MapOptions(
+                    backgroundColor: Colors.white,
                     // ADR-009: camera held inside the resort's bounds.
                     initialCenter: resort.center,
                     initialZoom: resort.initialZoom,

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:yukiai/api.dart';
@@ -58,10 +60,7 @@ void main() {
   test('unknown_resort has a friendly message', () {
     // Returned by create_group (migration 005) for a resort id the
     // server has no seed row for.
-    expect(
-      friendlyErrorMessage('unknown_resort'),
-      'このスキー場は現在ご利用いただけません',
-    );
+    expect(friendlyErrorMessage('unknown_resort'), 'このスキー場は現在ご利用いただけません');
     expect(
       const ApiException('unknown_resort').friendlyMessage,
       friendlyErrorMessage('unknown_resort'),
@@ -108,6 +107,31 @@ void main() {
               as String;
       expect(sent, endsWith('Z'));
       expect(DateTime.parse(sent), local.toUtc());
+    });
+  });
+
+  group('runRpc', () {
+    test('returns the call result', () async {
+      expect(await runRpc(() async => {'ok': true}), {'ok': true});
+    });
+
+    test('a call that never completes times out as network', () async {
+      final never = Completer<dynamic>();
+      await expectLater(
+        runRpc(() => never.future, timeout: const Duration(milliseconds: 10)),
+        throwsApiException('network'),
+      );
+    });
+
+    test('a transport error is reported as network', () async {
+      await expectLater(
+        runRpc(() async => throw Exception('socket closed')),
+        throwsApiException('network'),
+      );
+    });
+
+    test('the default timeout is 15 s', () {
+      expect(kRpcTimeout, const Duration(seconds: 15));
     });
   });
 }
