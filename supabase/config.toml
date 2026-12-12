@@ -1,0 +1,42 @@
+#:schema https://supabase.com/schemas/config/v1.json
+# Supabase CLI config for Yukiai (local stack + CI only).
+# Reference: https://supabase.com/docs/guides/local-development/cli/config
+# Keys not listed here take the CLI defaults (pinned CLI version: see
+# .github/workflows/db-ci.yml).
+#
+# Production: Supabase free-tier project, ref mtovtqekckdfgwgbbylr.
+# No secrets belong in this file. Connection strings / tokens live only
+# in GitHub Actions secrets (see supabase/README.md).
+
+project_id = "yukiai"
+
+[api]
+enabled = true
+port = 54321
+# The app calls RPCs in public only; tables are locked down (RLS, revoked).
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+shadow_port = 54320
+# Must equal production's major version (`SHOW server_version;` on prod).
+# 17 is the default for projects created in 2025-2026; verify before the
+# first drift check / db diff (see supabase/README.md).
+major_version = 17
+
+[db.migrations]
+enabled = true
+
+[db.seed]
+# CI/local only; production never runs seed.sql.
+enabled = true
+sql_paths = ["./seed.sql"]
+
+[auth]
+# No accounts in Yukiai (ADR-005); the stack still needs the auth schema
+# and roles, so keep the service on for local runs.
+enabled = true
+site_url = "http://127.0.0.1:3000"
+enable_signup = false
