@@ -1,0 +1,14 @@
+-- Yukiai seed data: local stack and CI only (`supabase start` /
+-- `supabase db reset`). Production NEVER runs this file.
+--
+-- Intentionally empty. Reference rows that production needs (resorts:
+-- madarao, shiga_kogen, tokyo_test) live in the baseline migration and
+-- in later numbered migrations, not here, so that a database built from
+-- migrations alone matches production. supabase/tests/smoke.sql creates
+-- its own groups inside a rolled-back transaction and needs no fixtures.
+--
+-- Keep this file comments-only: db-ci fails if it contains any SQL
+-- statement, because CI's from-zero build runs it but production never
+-- does, so rows here could mask a migration-only bug or skew the counts
+-- in tests/smoke.sql. Local fixtures belong in a separate file you load
+-- by hand.

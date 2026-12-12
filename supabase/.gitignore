@@ -1,0 +1,8 @@
+# Supabase CLI local state
+.branches
+.temp
+
+# dotenvx / local env files
+.env.keys
+.env.local
+.env.*.local
