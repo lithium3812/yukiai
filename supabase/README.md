@@ -51,8 +51,20 @@ only to show how production got to the baseline.
 requests. Every run first prints production's migration history (drift
 evidence) and fails if it cannot be read. All runs share one lock
 (`concurrency: db-deploy`) and a running deploy is never cancelled.
+GitHub keeps only one *queued* run per group: if a third run arrives while
+one runs and one waits, the waiting run is cancelled, so if a manual run
+disappears, dispatch it again.
+Every action, `drift-check` included, runs only on `main` (each one gets
+the production secret). That check lives in the workflow file, so it is
+defence in depth only: anyone with write access could edit it away on a
+branch. The real protection is a GitHub Environment holding the secret
+with a main-only branch rule (follow-up, needs owner setup).
 History parsing and the gates live in `tool/db_deploy_plan.py`
 (tests: `python3 -m unittest discover -s tool/tests -p 'test_db_deploy_plan.py'`).
+It fails closed on the migrations directory: every `.sql` file there must
+be named `<14-digit version>_<name>.sql` and versions must be unique,
+otherwise deploy and drift-check stop (the CLI itself would push any
+`<digits>_<name>.sql`, bypassing the destructive gate).
 
 Actions (`workflow_dispatch` input `action`; a push always means `deploy`):
 
@@ -67,7 +79,7 @@ Actions (`workflow_dispatch` input `action`; a push always means `deploy`):
 - **`drift-check`**: read-only. Runs `supabase db diff` (production vs. a
   shadow database built from `migrations/`) and lists pending versions
   and stray history rows in the run summary. A non-empty diff or a
-  failing diff tool is a warning, not a failure. Any ref.
+  failing diff tool is a warning, not a failure. Main only.
 
 ```sh
 gh workflow run db-deploy.yml --ref main -f action=drift-check

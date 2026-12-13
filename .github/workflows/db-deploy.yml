@@ -58,6 +58,8 @@ env:
   ACTION: ${{ github.event_name == 'push' && 'deploy' || inputs.action }}
   CONFIRM_DESTRUCTIVE: ${{ github.event_name == 'workflow_dispatch' && inputs.confirm_destructive || '' }}
   MIGRATIONS_DIR: supabase/migrations
+  # Plain CLI output for tool/db_deploy_plan.py (which also strips ANSI).
+  NO_COLOR: "1"
 
 jobs:
   db:
@@ -70,15 +72,20 @@ jobs:
 
       - name: Validate inputs and ref
         # A dispatch from a feature branch would push that branch's
-        # migrations to production. Mutating actions run only on main;
-        # drift-check is read-only and may run from any ref.
+        # migrations to production, and every action (drift-check
+        # included) hands that branch's code the production secret. So
+        # every action runs only on main.
+        # Defence in depth only: anyone with write access can edit this
+        # check away on their branch and dispatch it from there. The real
+        # control is a GitHub Environment holding SUPABASE_DB_URL with a
+        # main-only deployment-branch rule (follow-up; needs owner setup).
         run: |
           set -euo pipefail
           case "$ACTION" in
             deploy|repair-baseline|drift-check) ;;
             *) echo "::error::unknown action '$ACTION'"; exit 1 ;;
           esac
-          if [ "$ACTION" != "drift-check" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
             echo "::error::action=$ACTION only runs on main (got $GITHUB_REF)"
             exit 1
           fi

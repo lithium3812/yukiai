@@ -18,13 +18,22 @@ Subcommands (LIST = saved `migration list` output, DIR = migrations dir):
                                  when none) or exit 1 with instructions
     verify  LIST DIR             exit 0 if every local version is in remote
 
-Exit codes: 0 ok, 1 check failed, 2 usage / unparseable list output.
+Exit codes: 0 ok, 1 check failed, 2 usage / unparseable list output /
+invalid migrations directory.
 
 Parsing: the CLI prints a table with LOCAL / REMOTE / TIME columns
-separated by "│" (box-drawing; "|" is accepted too). The header row must
-be present, otherwise the output is treated as unparseable (exit 2): an
-unrecognised format must never be read as "empty remote history".
-Only cells that are exactly 14 digits count as versions.
+separated by "│" (box-drawing; "|" is accepted too). ANSI escape
+sequences are stripped first. The header row must be present, otherwise
+the output is treated as unparseable (exit 2): an unrecognised format must
+never be read as "empty remote history". Any all-digit REMOTE cell counts
+as a remote version (so stray rows of any length are reported).
+
+Local files: the Supabase CLI applies every file matching
+`^([0-9]+)_(.*)\\.sql$` (any digit length). This helper is stricter and
+fails closed: every *.sql file in DIR must be `<14 digits>_<name>.sql`,
+and no two files may share a version prefix; otherwise exit 2, so the
+destructive gate can never be bypassed by a file it would not inspect.
+Non-.sql files are ignored.
 """
 from __future__ import annotations
 
@@ -40,8 +49,13 @@ if str(TOOL) not in sys.path:
 from check_destructive_sql import check_text  # noqa: E402
 
 VERSION_RE = re.compile(r"^\d{14}$")
+REMOTE_VERSION_RE = re.compile(r"^\d+$")
 FILE_RE = re.compile(r"^(\d{14})_.+\.sql$")
 _SPLIT_RE = re.compile(r"[│|]")
+# CSI (colours, cursor), OSC (terminated by BEL or ST), and 2-byte escapes.
+_ANSI_RE = re.compile(
+    r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])"
+)
 ACTION_HINT = (
     "gh workflow run db-deploy.yml --ref main "
     "-f action=deploy -f confirm_destructive={version}"
@@ -50,6 +64,10 @@ ACTION_HINT = (
 
 class ParseError(Exception):
     pass
+
+
+class LocalError(Exception):
+    """The migrations directory is not safe to reason about."""
 
 
 def _cells(line: str) -> list[str] | None:
@@ -64,7 +82,7 @@ def parse_remote(text: str) -> list[str]:
     """Remote versions from `migration list` output, in table order."""
     remote_col: int | None = None
     versions: list[str] = []
-    for line in text.splitlines():
+    for line in _ANSI_RE.sub("", text).splitlines():
         cells = _cells(line)
         if cells is None:
             continue
@@ -76,7 +94,7 @@ def parse_remote(text: str) -> list[str]:
         if len(cells) <= remote_col:
             continue
         cell = cells[remote_col]
-        if VERSION_RE.match(cell) and cell not in versions:
+        if REMOTE_VERSION_RE.match(cell) and cell not in versions:
             versions.append(cell)
     if remote_col is None:
         raise ParseError(
@@ -87,11 +105,32 @@ def parse_remote(text: str) -> list[str]:
 
 
 def local_versions(mig_dir: Path) -> dict[str, Path]:
+    """Version -> file for every *.sql in mig_dir; fails closed (LocalError).
+
+    The CLI would apply `<any digits>_<name>.sql`, so a .sql file this
+    helper does not recognise, or two files sharing a version, could be
+    pushed without passing the destructive gate.
+    """
     out: dict[str, Path] = {}
+    errors: list[str] = []
     for p in sorted(mig_dir.glob("*.sql")):
         m = FILE_RE.match(p.name)
-        if m:
-            out[m.group(1)] = p
+        if not m:
+            errors.append(
+                f"{p}: not a <14-digit version>_<name>.sql file name; rename "
+                "it (e.g. via `supabase migration new`) or move it out of "
+                "the migrations directory"
+            )
+            continue
+        v = m.group(1)
+        if v in out:
+            errors.append(
+                f"duplicate migration version {v}: {out[v].name} and {p.name}"
+            )
+            continue
+        out[v] = p
+    if errors:
+        raise LocalError("\n".join(errors))
     return out
 
 
@@ -196,7 +235,11 @@ def main(argv: list[str]) -> int:
     if not mig_dir.is_dir():
         print(f"error: no such directory: {mig_dir}", file=sys.stderr)
         return 2
-    local = local_versions(mig_dir)
+    try:
+        local = local_versions(mig_dir)
+    except LocalError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
 
     if a.cmd == "pending":
         print("\n".join(pending(remote, local)))

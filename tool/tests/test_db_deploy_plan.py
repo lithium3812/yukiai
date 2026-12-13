@@ -121,13 +121,29 @@ class ParseRemote(unittest.TestCase):
         with self.assertRaises(ddp.ParseError):
             ddp.parse_remote("")
 
-    def test_only_14_digit_cells(self):
+    def test_any_digit_cell_is_a_remote_version(self):
+        # The CLI accepts `<any digits>_name.sql`, so remote history can hold
+        # non-14-digit versions; they must surface (as stray), not vanish.
         text = (
             "LOCAL │ REMOTE │ TIME\n"
             "x │ 2026121200000 │ short\n"
             "x │ 202612120000000 │ long\n"
             "x │ REMOTE │ repeated header\n"
+            "x │ 2026-12-12 │ not digits\n"
             f"x │ {BASE} │ ok\n"
+        )
+        self.assertEqual(
+            ddp.parse_remote(text), ["2026121200000", "202612120000000", BASE]
+        )
+
+    def test_ansi_wrapped_table(self):
+        e = "\x1b"
+        text = (
+            f"{e}[1m   LOCAL          │ REMOTE         │ TIME (UTC){e}[0m\n"
+            "  ────────────────┼────────────────┼─────────────────────\n"
+            f"   {e}[32m{BASE}{e}[0m │ {e}[32m{BASE}{e}[0m │ 2026-12-12 00:00:00\n"
+            f"   {e}[33m{REVOKE}{e}[0m │                │ 2026-12-12 12:00:00\n"
+            f"{e}]8;;https://example.invalid{e}\\link{e}]8;;{e}\\\n"
         )
         self.assertEqual(ddp.parse_remote(text), [BASE])
 
@@ -156,9 +172,47 @@ class Commands(unittest.TestCase):
         self.assertEqual(r.run("pending", "{list}", "{dir}")[1].split(), [REVOKE])
         self.assertEqual(r.run("stray", "{list}", "{dir}")[1].split(), ["20251201093000"])
 
-    def test_non_migration_files_ignored(self):
-        r = self.repo(files(**{"notes.sql": SAFE, "2026_bad.sql": SAFE}), LIST_BOTH_APPLIED)
+    def test_non_sql_files_ignored(self):
+        r = self.repo(files(**{".gitkeep": "", "README.md": "x"}), LIST_BOTH_APPLIED)
+        code, out, _ = r.run("pending", "{list}", "{dir}")
+        self.assertEqual((code, out.split()), (0, []))
+
+    def test_misnamed_sql_file_fails_closed(self):
+        # The CLI would push `2026_bad.sql` (any digit length); the gate
+        # must not silently skip it.
+        for name in ("2026_bad.sql", "202701010000000_long.sql",
+                     "20270101000000_.sql", "notes.sql"):
+            r = self.repo(files(**{name: DESTRUCTIVE}), LIST_BOTH_APPLIED)
+            for cmd in (("pending", "{list}", "{dir}"), ("stray", "{list}", "{dir}"),
+                        ("gate", "{list}", "{dir}"), ("verify", "{list}", "{dir}")):
+                code, out, err = r.run(*cmd)
+                self.assertEqual(code, 2, (name, cmd))
+                self.assertEqual(out, "", (name, cmd))
+                self.assertIn(name, err, (name, cmd))
+
+    def test_duplicate_version_fails_closed(self):
+        d = "20270101000000"
+        r = self.repo(
+            files(**{f"{d}_a_safe.sql": SAFE, f"{d}_b_drop.sql": DESTRUCTIVE}),
+            LIST_BOTH_APPLIED,
+        )
+        code, out, err = r.run("gate", "{list}", "{dir}")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn(f"{d}_a_safe.sql", err)
+        self.assertIn(f"{d}_b_drop.sql", err)
+        self.assertIn("duplicate", err)
+
+    def test_non_14_digit_remote_reported_as_stray(self):
+        text = LIST_BOTH_APPLIED.replace(
+            "  ────────────────┼────────────────┼─────────────────────\n",
+            "  ────────────────┼────────────────┼─────────────────────\n"
+            "                  │ 2026         │ 2026-01-01 00:00:00\n",
+        )
+        r = self.repo(files(), text)
+        self.assertEqual(r.run("stray", "{list}", "{dir}")[1].split(), ["2026"])
         self.assertEqual(r.run("pending", "{list}", "{dir}")[1].split(), [])
+        self.assertEqual(r.run("has", "{list}", BASE)[0], 0)
+        self.assertEqual(r.run("verify", "{list}", "{dir}")[0], 0)
 
     def test_verify(self):
         r = self.repo(files(), LIST_BOTH_APPLIED)
@@ -223,6 +277,27 @@ class Gate(unittest.TestCase):
         code, _, err = r.run("gate", "{list}", "{dir}", "--confirm", self.D1)
         self.assertEqual(code, 1)
         self.assertIn("without a destructive-approved header", err)
+
+    def test_mixed_batch_safe_plus_approved_destructive(self):
+        r = self.repo(
+            files(**{f"{self.D1}_safe.sql": SAFE, f"{self.D2}_drop.sql": DESTRUCTIVE}),
+            LIST_BOTH_APPLIED,
+        )
+        code, out, err = r.run("gate", "{list}", "{dir}")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn(f"confirm_destructive={self.D2}", err)
+        code, out, _ = r.run("gate", "{list}", "{dir}", "--confirm", self.D2)
+        self.assertEqual((code, out.strip()), (0, f"destructive={self.D2}"))
+
+    def test_approved_plus_unapproved_pending_blocks(self):
+        r = self.repo(
+            files(**{f"{self.D1}_ok.sql": DESTRUCTIVE, f"{self.D2}_bad.sql": UNAPPROVED}),
+            LIST_BOTH_APPLIED,
+        )
+        for confirm in ((), ("--confirm", self.D1), ("--confirm", self.D2)):
+            code, out, err = r.run("gate", "{list}", "{dir}", *confirm)
+            self.assertEqual((code, out), (1, ""), confirm)
+            self.assertIn("without a destructive-approved header", err)
 
     def test_header_without_findings_still_needs_confirm(self):
         body = "-- destructive-approved: data backfill\nupdate t set id = 1 where true;\n"
