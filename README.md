@@ -40,9 +40,13 @@ identical to the one in the availability-sharing app's repository.
   key), registered by the owner under Settings > Secrets and variables >
   Actions > New repository secret, never passed through chat. Without it
   the workflow skips with a notice and succeeds.
-- Gemini reads the PR title and description, the diff, `CLAUDE.md`,
-  `README.md`, and other repository files when needed. It gets read-only
-  tools and no GitHub token; a separate step posts the comment.
+- Gemini gets only the PR title and description, the diff, `CLAUDE.md` and
+  `README.md`, in one Gemini API request (diff capped at 200,000 characters,
+  each document at 40,000). The Gemini CLI agent that read files turn after
+  turn hit the input-token quota, so it is not used. Gemini gets no GitHub
+  token; a separate step posts the comment, with the tokens used.
+- The model defaults to `gemini-3.8-flash`; set the repository variable
+  `GEMINI_MODEL` to change it.
 - To review an existing PR: Actions > "Gemini PR review" > "Run workflow",
   with the PR number.
 - To keep the API cost within the monthly cap of 3,000 yen, it runs
