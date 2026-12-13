@@ -298,6 +298,89 @@ void main() {
     test('a collection without features gives an empty overlay', () {
       expect(parseResortOverlay({'type': 'FeatureCollection'}).isEmpty, isTrue);
     });
+
+    test('course_label Points become CourseLabels, [lng, lat] flipped', () {
+      final overlay = parseResortOverlay(
+        _fc([
+          _feature(
+            {
+              'kind': 'course_label',
+              'name': ' Sky View ',
+              'difficulty': 'easy',
+              'length_m': 1378,
+            },
+            'Point',
+            [138.27257, 36.85332],
+          ),
+          _feature(
+            {'kind': 'course_label', 'name': 'Untagged', 'difficulty': null},
+            'Point',
+            [138.1, 36.1],
+          ),
+        ]),
+      );
+      expect(overlay.isEmpty, isFalse);
+      expect(overlay.areas, isEmpty);
+      expect(overlay.lifts, isEmpty);
+      final [sky, untagged] = overlay.courseLabels;
+      expect(sky.name, 'Sky View');
+      expect(sky.point, const LatLng(36.85332, 138.27257));
+      expect(sky.length, 1378);
+      expect(sky.difficulty, 'easy');
+      expect(untagged.difficulty, isNull);
+      expect(untagged.length, 0);
+    });
+
+    test('malformed course_label features are skipped', () {
+      final overlay = parseResortOverlay(
+        _fc([
+          // Not a Point.
+          _feature(
+            {'kind': 'course_label', 'name': 'a'},
+            'LineString',
+            [
+              [138.0, 36.0],
+              [138.1, 36.1],
+            ],
+          ),
+          // No or blank name.
+          _feature({'kind': 'course_label'}, 'Point', [138.0, 36.0]),
+          _feature(
+            {'kind': 'course_label', 'name': ' '},
+            'Point',
+            [138.0, 36.0],
+          ),
+          _feature({'kind': 'course_label', 'name': 3}, 'Point', [138.0, 36.0]),
+          // Bad coordinates.
+          _feature({'kind': 'course_label', 'name': 'b'}, 'Point', [138.0]),
+          _feature({'kind': 'course_label', 'name': 'c'}, 'Point', 'x'),
+        ]),
+      );
+      expect(overlay.courseLabels, isEmpty);
+    });
+
+    test('assets without course labels still parse (no labels)', () {
+      final overlay = parseResortOverlay(
+        _fc([
+          _feature(
+            {'kind': 'piste', 'difficulty': 'easy'},
+            'Polygon',
+            [_square],
+          ),
+          _feature(
+            {'kind': 'lift', 'name': 'No.1'},
+            'LineString',
+            [
+              [138.0, 36.0],
+              [138.1, 36.1],
+            ],
+          ),
+        ]),
+      );
+      expect(overlay.areas, hasLength(1));
+      expect(overlay.lifts, hasLength(1));
+      expect(overlay.courseLabels, isEmpty);
+    });
   });
 
   group('LiftLine style', () {
@@ -449,6 +532,25 @@ void main() {
         expect(overlay.lifts, isNotEmpty);
         for (final lift in overlay.lifts) {
           expect(lift.points.length, greaterThanOrEqualTo(2));
+        }
+      });
+
+      test('course labels: all parsed, unique, long enough, in bounds', () {
+        final features = (raw['features'] as List).where(
+          (f) => (f['properties'] as Map)['kind'] == 'course_label',
+        );
+        expect(overlay.courseLabels, isNotEmpty);
+        expect(overlay.courseLabels, hasLength(features.length));
+        final names = overlay.courseLabels.map((c) => c.name).toList();
+        expect(names.toSet(), hasLength(names.length));
+        for (final course in overlay.courseLabels) {
+          // MIN_COURSE_LABEL_M in tool/fetch_pistes.py.
+          expect(course.length, greaterThanOrEqualTo(150), reason: course.name);
+          expect(
+            resort.cameraBounds.contains(course.point),
+            isTrue,
+            reason: course.name,
+          );
         }
       });
 

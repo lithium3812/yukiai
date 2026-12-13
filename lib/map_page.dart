@@ -8,6 +8,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
+import 'course_labels.dart';
 import 'freshness.dart';
 import 'invite.dart';
 import 'hatch.dart';
@@ -1046,6 +1047,15 @@ class _GroupMapPageState extends State<GroupMapPage>
                 ),
               if (_overlay.lifts.isNotEmpty)
                 LiftDirectionLayer.arrowheads(lifts: _overlay.lifts),
+              // Course names: zoom >= 15 only, overlap-free and clear of
+              // the lift labels (lifts win); below the pins and ignoring
+              // pointers (see lib/course_labels.dart).
+              if (_overlay.courseLabels.isNotEmpty)
+                CourseLabelLayer(
+                  courses: _overlay.courseLabels,
+                  lifts: _overlay.lifts,
+                  liftFontSize: _tuning.liftLabelFontSize,
+                ),
               // Lift names: zoom-gated and overlap-free; below the pins
               // and ignoring pointers (see lib/lift_labels.dart).
               if (_overlay.lifts.isNotEmpty)

@@ -244,16 +244,50 @@ List<LatLng> liftBottomStationPoints(ResortOverlay overlay) => [
   for (final lift in overlay.lifts) lift.bottom,
 ];
 
-/// Parsed resort overlay: piste areas (in draw order) and lifts.
+/// One course-name label anchor from the bundled resort GeoJSON
+/// (`kind: "course_label"`). The generator emits one per course name,
+/// anchored on the course's longest OSM way (tool/fetch_pistes.py
+/// course_labels()); the merged piste areas themselves carry no names.
+class CourseLabel {
+  const CourseLabel({
+    required this.name,
+    required this.point,
+    required this.length,
+    this.difficulty,
+  });
+
+  /// Course name as OSM has it, trimmed by the generator.
+  final String name;
+
+  /// Label anchor (the label is centred on it).
+  final LatLng point;
+
+  /// Length in metres of the course's longest way; longer courses win
+  /// label collisions.
+  final double length;
+
+  /// `piste:difficulty` of that way, or null if untagged.
+  final String? difficulty;
+}
+
+/// Parsed resort overlay: piste areas (in draw order), lifts and
+/// course-name label anchors.
 class ResortOverlay {
-  const ResortOverlay({required this.areas, required this.lifts});
+  const ResortOverlay({
+    required this.areas,
+    required this.lifts,
+    this.courseLabels = const [],
+  });
 
   static const ResortOverlay empty = ResortOverlay(areas: [], lifts: []);
 
   final List<PisteArea> areas;
   final List<LiftLine> lifts;
 
-  bool get isEmpty => areas.isEmpty && lifts.isEmpty;
+  /// Empty for assets generated before course labels existed.
+  final List<CourseLabel> courseLabels;
+
+  bool get isEmpty => areas.isEmpty && lifts.isEmpty && courseLabels.isEmpty;
 }
 
 /// Parses a GeoJSON ring ([lng, lat] pairs) into [LatLng]s, dropping a
@@ -299,14 +333,16 @@ int? _wholeMetres(Object? value) => value is num ? value.round() : null;
 /// piste areas and lifts. GeoJSON coordinates are [lng, lat]; they are
 /// flipped to [LatLng] here.
 ///
-/// Piste Polygon/MultiPolygon features become [PisteArea]s and lift
-/// LineStrings become [LiftLine]s. Piste LineStrings (the old asset
-/// format) and malformed features are skipped rather than crashing.
+/// Piste Polygon/MultiPolygon features become [PisteArea]s, lift
+/// LineStrings become [LiftLine]s and `course_label` Points become
+/// [CourseLabel]s. Piste LineStrings (the old asset format) and
+/// malformed features are skipped rather than crashing.
 ResortOverlay parseResortOverlay(Map<String, dynamic> geojson) {
   final features = geojson['features'];
   if (features is! List) return ResortOverlay.empty;
   final areas = <PisteArea>[];
   final lifts = <LiftLine>[];
+  final courseLabels = <CourseLabel>[];
   for (final feature in features) {
     if (feature is! Map<String, dynamic>) continue;
     final geometry = feature['geometry'];
@@ -343,6 +379,25 @@ ResortOverlay parseResortOverlay(Map<String, dynamic> geojson) {
       continue;
     }
 
+    if (kind == 'course_label') {
+      if (type != 'Point' || coordinates is! List) continue;
+      final point = _parsePoints([coordinates]);
+      final name = properties['name'];
+      final length = properties['length_m'];
+      if (point == null || name is! String || name.trim().isEmpty) continue;
+      courseLabels.add(
+        CourseLabel(
+          name: name.trim(),
+          point: point.single,
+          length: length is num ? length.toDouble() : 0,
+          difficulty: properties['difficulty'] is String
+              ? properties['difficulty'] as String
+              : null,
+        ),
+      );
+      continue;
+    }
+
     if (kind != 'piste') continue;
     final outers = <List<LatLng>>[];
     final holes = <List<List<LatLng>>>[];
@@ -367,7 +422,7 @@ ResortOverlay parseResortOverlay(Map<String, dynamic> geojson) {
     );
   }
   areas.sort((a, b) => a.drawOrder.compareTo(b.drawOrder));
-  return ResortOverlay(areas: areas, lifts: lifts);
+  return ResortOverlay(areas: areas, lifts: lifts, courseLabels: courseLabels);
 }
 
 /// Loads [resort]'s bundled piste-area/lift overlay; empty if the resort

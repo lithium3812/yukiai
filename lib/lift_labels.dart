@@ -33,12 +33,17 @@ class LiftLabelCandidate {
 
 /// Greedy, deterministic label placement. Candidates are taken longest
 /// lift first, then by label; a candidate is accepted only if its rect
-/// lies fully inside [viewport] and does not intersect a rect accepted
-/// before it. Returns the accepted candidates in acceptance order.
+/// lies fully inside [viewport], does not intersect any [blocked] rect
+/// and does not intersect a rect accepted before it. Returns the
+/// accepted candidates in acceptance order.
+///
+/// Also used for course-name labels (lib/course_labels.dart), with the
+/// accepted lift label rects as [blocked] so lift labels always win.
 List<LiftLabelCandidate> selectLiftLabels(
   List<LiftLabelCandidate> candidates,
-  Rect viewport,
-) {
+  Rect viewport, {
+  List<Rect> blocked = const [],
+}) {
   final sorted = [...candidates]
     ..sort((a, b) {
       final byLength = b.length.compareTo(a.length);
@@ -53,6 +58,7 @@ List<LiftLabelCandidate> selectLiftLabels(
         rect.right <= viewport.right &&
         rect.bottom <= viewport.bottom;
     if (!onScreen) continue;
+    if (blocked.any((b) => b.overlaps(rect))) continue;
     if (accepted.any((a) => a.rect.overlaps(rect))) continue;
     accepted.add(candidate);
   }
@@ -61,14 +67,28 @@ List<LiftLabelCandidate> selectLiftLabels(
 
 /// One lift label: dark text with a white halo (the same text drawn
 /// twice, a white stroke underneath and the fill on top), single line.
+///
+/// Course-name labels (lib/course_labels.dart) reuse it with their own
+/// [color], [fontSize] and [fontWeight].
 class LiftLabel extends StatelessWidget {
-  const LiftLabel(this.label, {super.key, this.fontSize = kLiftLabelFontSize});
+  const LiftLabel(
+    this.label, {
+    super.key,
+    this.fontSize = kLiftLabelFontSize,
+    this.color = fillColor,
+    this.fontWeight = FontWeight.w600,
+  });
 
   final String label;
 
   /// Font size; [kLiftLabelFontSize] unless the dev tuning panel
   /// overrides it.
   final double fontSize;
+
+  /// Text fill colour, drawn over the white halo.
+  final Color color;
+
+  final FontWeight fontWeight;
 
   static const Color fillColor = Color(0xFF212121);
   static const Color haloColor = Color(0xFFFFFFFF);
@@ -81,7 +101,10 @@ class LiftLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final style = textStyle.copyWith(fontSize: fontSize);
+    final style = textStyle.copyWith(
+      fontSize: fontSize,
+      fontWeight: fontWeight,
+    );
     return Stack(
       children: [
         Text(
@@ -100,21 +123,124 @@ class LiftLabel extends StatelessWidget {
           label,
           maxLines: 1,
           softWrap: false,
-          style: style.copyWith(color: fillColor),
+          style: style.copyWith(color: color),
         ),
       ],
     );
   }
 }
 
-/// Per-lift data that does not depend on the camera.
-class _LabelSource {
-  const _LabelSource(this.label, this.length, this.midpoint);
+/// A label to place, independent of the camera: its text, its length
+/// in metres (longer wins collisions) and the map point it is centred on.
+class LabelSource {
+  const LabelSource(this.label, this.length, this.point);
 
   final String label;
   final double length;
-  final LatLng midpoint;
+  final LatLng point;
 }
+
+/// An accepted label: its screen-space candidate and its map anchor.
+typedef PlacedLabel = ({LiftLabelCandidate candidate, LatLng point});
+
+// Text sizes never change for a given label, style and text scale.
+final Map<(String, TextStyle, TextScaler), Size> _labelSizes = {};
+
+Size _measureLabel(String label, TextStyle style, TextScaler scaler) =>
+    _labelSizes[(label, style, scaler)] ??= () {
+      final painter = TextPainter(
+        text: TextSpan(text: label, style: style),
+        maxLines: 1,
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+      )..layout();
+      final size = painter.size;
+      painter.dispose();
+      return size;
+    }();
+
+/// Projects [sources] onto the screen with [camera], measures each label
+/// in [style] (padded by [kLiftLabelPadding]) and keeps the ones
+/// [selectLiftLabels] accepts against [blocked].
+List<PlacedLabel> placeLabels({
+  required MapCamera camera,
+  required List<LabelSource> sources,
+  required TextStyle style,
+  required TextScaler textScaler,
+  List<Rect> blocked = const [],
+}) {
+  // Keyed by candidate identity, so duplicate names cannot collide.
+  final points = Map<LiftLabelCandidate, LatLng>.identity();
+  final candidates = <LiftLabelCandidate>[];
+  for (final source in sources) {
+    final size = _measureLabel(source.label, style, textScaler);
+    final candidate = LiftLabelCandidate(
+      label: source.label,
+      length: source.length,
+      rect: Rect.fromCenter(
+        center: camera.latLngToScreenOffset(source.point),
+        width: size.width + 2 * kLiftLabelPadding,
+        height: size.height + 2 * kLiftLabelPadding,
+      ),
+    );
+    points[candidate] = source.point;
+    candidates.add(candidate);
+  }
+  final viewport = Offset.zero & camera.nonRotatedSize;
+  return [
+    for (final candidate in selectLiftLabels(
+      candidates,
+      viewport,
+      blocked: blocked,
+    ))
+      (candidate: candidate, point: points[candidate]!),
+  ];
+}
+
+// Midpoints and lengths are computed once per lift list.
+final Expando<List<LabelSource>> _liftSources = Expando();
+
+/// The lift labels [LiftLabelLayer] shows for [camera]: none below
+/// [kLiftLabelMinZoom]. Course labels use the result to keep clear of
+/// lift labels.
+List<PlacedLabel> placeLiftLabels(
+  MapCamera camera,
+  List<LiftLine> lifts, {
+  required double fontSize,
+  required TextScaler textScaler,
+}) {
+  if (!liftLabelsVisible(camera.zoom)) return const [];
+  return placeLabels(
+    camera: camera,
+    sources: _liftSources[lifts] ??= [
+      for (final lift in lifts)
+        if (lift.label case final label?)
+          LabelSource(label, lift.length, lift.midpoint),
+    ],
+    style: LiftLabel.textStyle.copyWith(fontSize: fontSize),
+    textScaler: textScaler,
+  );
+}
+
+/// Placed labels as an upright, pointer-transparent [MarkerLayer].
+Widget labelMarkerLayer(
+  List<PlacedLabel> placed,
+  Widget Function(String label) builder,
+) => IgnorePointer(
+  child: MarkerLayer(
+    // Labels stay upright on screen, matching the screen-space rects.
+    rotate: true,
+    markers: [
+      for (final (:candidate, :point) in placed)
+        Marker(
+          point: point,
+          width: candidate.rect.width,
+          height: candidate.rect.height,
+          child: Center(child: builder(candidate.label)),
+        ),
+    ],
+  ),
+);
 
 /// Lift labels for the map: placed in `FlutterMap.children` above the
 /// lift lines and station dots and below the member pins. Rebuilds on
@@ -134,76 +260,18 @@ class LiftLabelLayer extends StatelessWidget {
   /// Label font size (overridable from the dev tuning panel).
   final double fontSize;
 
-  // Midpoints and lengths are computed once per lift list.
-  static final Expando<List<_LabelSource>> _sources = Expando();
-
-  // Text sizes never change for a given label, font size and text scale.
-  static final Map<(String, double, TextScaler), Size> _sizes = {};
-
-  static List<_LabelSource> _sourcesFor(List<LiftLine> lifts) =>
-      _sources[lifts] ??= [
-        for (final lift in lifts)
-          if (lift.label case final label?)
-            _LabelSource(label, lift.length, lift.midpoint),
-      ];
-
-  static Size _measure(String label, double fontSize, TextScaler scaler) =>
-      _sizes[(label, fontSize, scaler)] ??= () {
-        final painter = TextPainter(
-          text: TextSpan(
-            text: label,
-            style: LiftLabel.textStyle.copyWith(fontSize: fontSize),
-          ),
-          maxLines: 1,
-          textDirection: TextDirection.ltr,
-          textScaler: scaler,
-        )..layout();
-        final size = painter.size;
-        painter.dispose();
-        return size;
-      }();
-
   @override
   Widget build(BuildContext context) {
-    final camera = MapCamera.of(context);
-    if (!liftLabelsVisible(camera.zoom)) return const SizedBox.shrink();
-    final scaler = MediaQuery.textScalerOf(context);
-    final sources = _sourcesFor(lifts);
-    // Keyed by candidate identity, so duplicate names cannot collide.
-    final midpoints = Map<LiftLabelCandidate, LatLng>.identity();
-    final candidates = <LiftLabelCandidate>[];
-    for (final source in sources) {
-      final size = _measure(source.label, fontSize, scaler);
-      final candidate = LiftLabelCandidate(
-        label: source.label,
-        length: source.length,
-        rect: Rect.fromCenter(
-          center: camera.latLngToScreenOffset(source.midpoint),
-          width: size.width + 2 * kLiftLabelPadding,
-          height: size.height + 2 * kLiftLabelPadding,
-        ),
-      );
-      midpoints[candidate] = source.midpoint;
-      candidates.add(candidate);
-    }
-    final viewport = Offset.zero & camera.nonRotatedSize;
-    final accepted = selectLiftLabels(candidates, viewport);
-    return IgnorePointer(
-      child: MarkerLayer(
-        // Labels stay upright on screen, matching the screen-space rects.
-        rotate: true,
-        markers: [
-          for (final candidate in accepted)
-            Marker(
-              point: midpoints[candidate]!,
-              width: candidate.rect.width,
-              height: candidate.rect.height,
-              child: Center(
-                child: LiftLabel(candidate.label, fontSize: fontSize),
-              ),
-            ),
-        ],
-      ),
+    final placed = placeLiftLabels(
+      MapCamera.of(context),
+      lifts,
+      fontSize: fontSize,
+      textScaler: MediaQuery.textScalerOf(context),
+    );
+    if (placed.isEmpty) return const SizedBox.shrink();
+    return labelMarkerLayer(
+      placed,
+      (label) => LiftLabel(label, fontSize: fontSize),
     );
   }
 }
