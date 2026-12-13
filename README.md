@@ -30,8 +30,8 @@ samples, guidance on mobile development, and a full API reference.
 
 ## Automatic PR review (Gemini)
 
-`.github/workflows/gemini-review.yml` runs Gemini on every pull request
-(opened, updated, reopened) and posts its review as a PR comment, so Muse
+`.github/workflows/gemini-review.yml` runs Gemini when a pull request is
+opened and posts its review as a PR comment, so Muse
 and Claude read the same review and fix only the valid points on the
 branch. Gemini's approval alone never merges a PR. The workflow file is
 identical to the one in the availability-sharing app's repository.
@@ -45,3 +45,8 @@ identical to the one in the availability-sharing app's repository.
   tools and no GitHub token; a separate step posts the comment.
 - To review an existing PR: Actions > "Gemini PR review" > "Run workflow",
   with the PR number.
+- To keep the API cost within the monthly cap of 3,000 yen, it runs
+  automatically only when a non-draft PR is opened, or when a draft becomes
+  ready for review and has no Gemini review yet. Pushes, reopens, drafts
+  and docs-only changes (`*.md`, `docs/`) do not trigger it. To have a
+  revised PR reviewed again, run it manually.
