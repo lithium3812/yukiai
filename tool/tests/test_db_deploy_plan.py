@@ -59,6 +59,25 @@ LIST_MARKDOWN = f"""\
 | {REVOKE} | | 2026-12-12 12:00:00 |
 """
 
+# Verbatim non-TTY `supabase migration list` output captured from
+# db-deploy run 49089545410 (repair-baseline): backticked cells, "` `" empty.
+LIST_BACKTICKS = f"""\
+Target: custom Postgres (aws-1-ap-northeast-1.pooler.supabase.com:5432)
+
+   Local            | Remote           | Time (UTC)
+  ------------------|------------------|-----------------------
+   `{BASE}` | `{BASE}` | `2026-12-12 00:00:00`
+   `{REVOKE}` | ` `              | `2026-12-12 12:00:00`
+"""
+
+LIST_BACKTICKS_STRAY = f"""\
+   Local            | Remote           | Time (UTC)
+  ------------------|------------------|-----------------------
+   ` `              | `20251201093000` | `2025-12-01 09:30:00`
+   ` `              | `2026`           | `2026-01-01 00:00:00`
+   `{BASE}` | `{BASE}` | `2026-12-12 00:00:00`
+"""
+
 DESTRUCTIVE = """\
 -- destructive-approved: drop the unused legacy table
 drop table public.old_stuff;
@@ -147,6 +166,18 @@ class ParseRemote(unittest.TestCase):
         )
         self.assertEqual(ddp.parse_remote(text), [BASE])
 
+    def test_backticked_real_cli_output(self):
+        self.assertEqual(ddp.parse_remote(LIST_BACKTICKS), [BASE])
+
+    def test_backticked_stray_rows(self):
+        self.assertEqual(
+            ddp.parse_remote(LIST_BACKTICKS_STRAY), ["20251201093000", "2026", BASE]
+        )
+
+    def test_backticked_without_header_is_an_error(self):
+        with self.assertRaises(ddp.ParseError):
+            ddp.parse_remote(f"   `{BASE}` | `{BASE}` | `2026-12-12 00:00:00`\n")
+
 
 class Commands(unittest.TestCase):
     def repo(self, files_, list_text):
@@ -213,6 +244,18 @@ class Commands(unittest.TestCase):
         self.assertEqual(r.run("pending", "{list}", "{dir}")[1].split(), [])
         self.assertEqual(r.run("has", "{list}", BASE)[0], 0)
         self.assertEqual(r.run("verify", "{list}", "{dir}")[0], 0)
+
+    def test_backticked_real_cli_output(self):
+        r = self.repo(files(), LIST_BACKTICKS)
+        self.assertEqual(r.run("has", "{list}", BASE)[0], 0)
+        self.assertEqual(r.run("has", "{list}", REVOKE)[0], 1)
+        self.assertEqual(r.run("remote", "{list}")[1].split(), [BASE])
+        self.assertEqual(r.run("pending", "{list}", "{dir}")[1].split(), [REVOKE])
+        self.assertEqual(r.run("stray", "{list}", "{dir}")[1].split(), [])
+        r = self.repo(files(), LIST_BACKTICKS_STRAY)
+        self.assertEqual(
+            r.run("stray", "{list}", "{dir}")[1].split(), ["20251201093000", "2026"]
+        )
 
     def test_verify(self):
         r = self.repo(files(), LIST_BOTH_APPLIED)
