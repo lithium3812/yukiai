@@ -23,7 +23,9 @@ invalid migrations directory.
 
 Parsing: the CLI prints a table with LOCAL / REMOTE / TIME columns
 separated by "│" (box-drawing; "|" is accepted too). ANSI escape
-sequences are stripped first. The header row must be present, otherwise
+sequences are stripped first. Cell values may be wrapped in backticks
+(real non-TTY output, e.g. "`20261212000000`", empty cell "` `"); these
+are stripped before matching. The header row must be present, otherwise
 the output is treated as unparseable (exit 2): an unrecognised format must
 never be read as "empty remote history". Any all-digit REMOTE cell counts
 as a remote version (so stray rows of any length are reported).
@@ -75,7 +77,9 @@ def _cells(line: str) -> list[str] | None:
         return None
     # Raw split, no edge trimming: the header defines the column index, and
     # data rows share its layout (an empty LOCAL cell stays an empty cell).
-    return [c.strip() for c in _SPLIT_RE.split(line)]
+    # Non-TTY CLI output wraps each value in backticks (an empty cell is
+    # "` `"), so strip whitespace, then backticks, then whitespace again.
+    return [c.strip().strip("`").strip() for c in _SPLIT_RE.split(line)]
 
 
 def parse_remote(text: str) -> list[str]:
