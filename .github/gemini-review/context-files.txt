@@ -1,0 +1,22 @@
+# Files sent to Gemini as background with each PR review, alongside the diff.
+# One per line; globs allowed (** matches any depth). Lines starting with # are comments.
+# Gemini reads these rules, plans and ADRs and reviews the PR against its purpose.
+# Muse and Claude may add or remove entries as needed.
+
+# Project rules and conventions
+CLAUDE.md
+.claude/rules/*.md
+
+# Behavior and setup
+README.md
+supabase/README.md
+
+# Plans and ADRs (picked up automatically once they live in the repo)
+docs/**/*.md
+
+# Lines starting with "!": never send the full content of these files, even when
+# changed (generated data, large files). Their diff is still sent.
+!assets/**
+!tool/raw/**
+!pubspec.lock
+!supabase/legacy/**
