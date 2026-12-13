@@ -405,6 +405,9 @@ def _vertices(features):
     for f in features:
         g = f["geometry"]
         c = g["coordinates"]
+        if g["type"] == "Point":  # course_label anchors
+            n += 1
+            continue
         n += (len(c) if g["type"] == "LineString" else sum(len(r) for r in c)
               if g["type"] == "Polygon" else sum(len(r) for p in c for r in p))
     return n
@@ -469,6 +472,8 @@ def cluster_extent(q):
     for f in q.features:
         g = f["geometry"]
         c = g["coordinates"]
+        if g["type"] == "Point":  # course_label anchors lie on drawn pistes
+            continue
         pts = c if g["type"] == "LineString" else [p for r in c for p in r] \
             if g["type"] == "Polygon" else [p for poly in c for r in poly for p in r]
         lons += [p[0] for p in pts]
