@@ -100,13 +100,26 @@ Output features:
     {kind: "piste", difficulty, source}
     source is "osm_area" (only real polygons), "buffered" (only ribbons)
     or "mixed" (both merged into one difficulty geometry).
-    Names are dropped: a merged shape has no single name.
+    A merged shape has no single name; course names survive only as the
+    separate course_label points below.
   * lifts: LineString, bottom -> top,
     {kind: "lift", name, aerialway, ele_bottom, ele_top, direction_source}
     name is null for an unnamed lift; a "lift_labels" entry in
     tool/resorts.json (keyed by OSM way id, plan M5) replaces the OSM
     name, e.g. to prefix a generic name with its ski area. ele_bottom / ele_top are whole
     metres from the DEM (null where the DEM has no data at that end).
+  * course labels: Point, {kind: "course_label", name, difficulty, length_m}
+    (course_labels()). One per course name: drawn (non-connection) piste
+    ways are grouped by name, compared ignoring case, width and spaces
+    (NFKC, so "SAWA2" and "SAWA 2" are one course). The longest member
+    supplies name, difficulty and anchor: a centerline's length is its
+    length and its anchor the point at half its length; a polygon's
+    length is the long side of its minimum rotated rectangle and its
+    anchor shapely's representative_point() (always inside). Unnamed and
+    connection ways get no label, nor do courses whose longest member is
+    shorter than MIN_COURSE_LABEL_M. length_m is whole metres; the app
+    lets longer courses win label collisions. Sorted by length desc,
+    then name.
 
 --from-legacy reads the pre-2026-12 LineString-only asset format
 (e.g. `git show 5df7a46:assets/madarao_pistes.geojson > /tmp/legacy.json`),
@@ -126,6 +139,7 @@ import io
 import json
 import math
 import sys
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -162,6 +176,12 @@ QUAD_SEGS = 4  # segments per quarter circle for round caps/joins
 SKIP_INSIDE_FRACTION = 0.7
 SIMPLIFY_TOLERANCE_M = 2.0
 DECIMALS = 5
+
+# Course labels (see the docstring). At z15, the zoom the app first shows
+# course names, 1 px is ~3.8 m at 36.8 N, so 150 m is ~39 px: shorter
+# than even a 4-character name at 10 px, i.e. the label would cover the
+# whole run and spill onto its neighbours.
+MIN_COURSE_LABEL_M = 150.0
 
 # Lift direction (see the docstring).
 MIN_RISE_M = 10.0      # ~2x DEM10B vertical error
@@ -450,6 +470,64 @@ def lift_geometry(coords):
     pts = [[round(x, DECIMALS), round(y, DECIMALS)] for x, y in coords]
     return {"type": "LineString", "coordinates": pts}
 
+
+def course_name_key(name):
+    """Dedup key of a course name: NFKC, no whitespace, case-folded."""
+    return "".join(unicodedata.normalize("NFKC", name).split()).casefold()
+
+
+def _course_member(p, to_utm):
+    """(length_m, anchor_utm, is_polygon) of one named piste way."""
+    if _is_closed(p["coords"]):
+        poly = transform(to_utm, Polygon(p["coords"])).buffer(0)
+        if poly.is_empty:
+            return None
+        ring = list(poly.minimum_rotated_rectangle.exterior.coords)
+        sides = [math.dist(ring[i], ring[i + 1]) for i in range(len(ring) - 1)]
+        return max(sides), poly.representative_point(), True
+    line = transform(to_utm, LineString(p["coords"]))
+    return line.length, line.interpolate(0.5, normalized=True), False
+
+
+def course_labels(pistes, to_utm, to_wgs):
+    """Course-name label points (see the docstring). Returns (labels,
+    stats): labels as [{"name", "difficulty", "length_m", "lon", "lat"}],
+    stats as {"unnamed": ways, "connection": ways, "short": [(name, m)],
+    "variants": {chosen name: [other spellings]}}."""
+    groups = defaultdict(list)
+    stats = {"unnamed": 0, "connection": 0, "short": [], "variants": {}}
+    for p in pistes:
+        if p["connection"]:
+            stats["connection"] += 1
+            continue
+        name = (p["name"] or "").strip()
+        if not name:
+            stats["unnamed"] += 1
+            continue
+        member = _course_member(p, to_utm)
+        if member is None:
+            continue
+        length, anchor, is_poly = member
+        groups[course_name_key(name)].append(
+            (-length, is_poly, name, str(p["difficulty"]), anchor.x, anchor.y, p))
+    labels = []
+    for members in groups.values():
+        members.sort(key=lambda m: m[:6])  # longest; centerline before polygon on a tie
+        neg_len, _, name, _, x, y, p = members[0]
+        others = sorted({m[2] for m in members} - {name})
+        if others:
+            stats["variants"][name] = others
+        if -neg_len < MIN_COURSE_LABEL_M:
+            stats["short"].append((name, round(-neg_len)))
+            continue
+        pt = transform(to_wgs, Point(x, y))
+        labels.append({"name": name, "difficulty": p["difficulty"],
+                       "length_m": int(round(-neg_len)),
+                       "lon": round(pt.x, DECIMALS), "lat": round(pt.y, DECIMALS)})
+    labels.sort(key=lambda l: (-l["length_m"], l["name"]))
+    stats["short"].sort()
+    return labels, stats
+
 # ----------------------------------------------------------------------
 # Lift direction
 # ----------------------------------------------------------------------
@@ -626,6 +704,8 @@ def orient_lifts(lifts, stations, samples, to_utm):
 
 def _count_vertices(geometry):
     t, c = geometry["type"], geometry["coordinates"]
+    if t == "Point":
+        return 1
     if t == "LineString":
         return len(c)
     if t == "Polygon":
@@ -677,6 +757,15 @@ def generate(pistes, lifts, stations, samples, policy, to_utm, to_wgs):
                 "direction_source": lift["direction_source"],
             },
             "geometry": lift_geometry(lift["coords"]),
+        })
+    for label in course_labels(pistes, to_utm, to_wgs)[0]:
+        features.append({
+            "type": "Feature",
+            "properties": {
+                "kind": "course_label", "name": label["name"],
+                "difficulty": label["difficulty"], "length_m": label["length_m"],
+            },
+            "geometry": {"type": "Point", "coordinates": [label["lon"], label["lat"]]},
         })
     # One feature per line keeps regeneration diffs reviewable.
     body = ",\n".join(json.dumps(f, ensure_ascii=False, separators=(",", ":")) for f in features)
@@ -1003,6 +1092,8 @@ def main() -> int:
 
     for f in features:
         p, g = f["properties"], f["geometry"]
+        if p["kind"] == "course_label":
+            continue  # summarised below
         parts = len(g["coordinates"]) if g["type"] == "MultiPolygon" else 1
         label = p.get("difficulty") if p["kind"] == "piste" else p["name"]
         print(f"  {p['kind']:5} {str(label):14} {g['type']:12} parts={parts:3} "
@@ -1015,6 +1106,14 @@ def main() -> int:
               f"bottom={lift['ele_bottom']} top={lift['ele_top']} "
               f"rise={'n/a' if rise is None else f'{rise:+d}'} m"
               f"{'  REVERSED' if lift['reversed'] else ''}")
+    labels, label_stats = course_labels(pistes, to_utm, to_wgs)
+    print(f"course labels: {len(labels)} emitted; skipped {label_stats['unnamed']} unnamed and "
+          f"{label_stats['connection']} connection ways, {len(label_stats['short'])} courses "
+          f"< {MIN_COURSE_LABEL_M:g} m"
+          + (": " + ", ".join(f"{n} ({m} m)" for n, m in label_stats["short"])
+             if label_stats["short"] else ""))
+    for name, others in sorted(label_stats["variants"].items()):
+        print(f"  one label for {name!r}, also spelt {others}")
     for lift in oriented:
         if not lift["name"]:
             warnings.append(f"{lift_label(lift)}: unnamed lift, drawn without a label")
