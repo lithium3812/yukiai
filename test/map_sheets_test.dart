@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yukiai/api.dart';
 import 'package:yukiai/main.dart';
 import 'package:yukiai/map_page.dart';
+import 'package:yukiai/member_markers.dart';
 import 'package:yukiai/models.dart';
 import 'package:yukiai/session_store.dart';
 
@@ -159,5 +160,39 @@ void main() {
     expect(find.byType(GroupMapPage), findsNothing);
     expect(find.text('参加する'), findsOneWidget); // HomePage
     expect(await SessionStore().loadSession(), isNull);
+  });
+
+  testWidgets('map draws me as an arrow and a friend as a dot', (tester) async {
+    final api = await _pumpGate(tester);
+    // The fixture's friend has no position yet; give one.
+    final friend = (api.response['members'] as List)[1] as Map;
+    friend['lat'] = 36.852;
+    friend['lng'] = 138.283;
+    friend['updated_at'] = '2026-12-08T16:53:57.590584+00:00';
+    await tester.pump(_tick);
+    await tester.pump();
+
+    expect(find.byType(SelfMarker), findsOneWidget);
+    expect(find.byType(FriendMarker), findsOneWidget);
+    // Chip = name part + '・freshness' part (only the name ellipsizes).
+    expect(
+      find.descendant(of: find.byType(SelfMarker), matching: find.text('ゆき')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: find.byType(FriendMarker), matching: find.text('あい')),
+      findsOneWidget,
+    );
+    for (final marker in [SelfMarker, FriendMarker]) {
+      expect(
+        find.descendant(
+          of: find.byType(marker),
+          matching: find.textContaining('・'),
+        ),
+        findsOneWidget,
+      );
+    }
+    expect(find.byIcon(Icons.location_pin), findsNothing);
+    await _unmount(tester);
   });
 }

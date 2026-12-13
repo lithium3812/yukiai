@@ -16,6 +16,7 @@ import 'lifecycle_polling.dart';
 import 'lift_labels.dart';
 import 'map_legend.dart';
 import 'map_style_tuning.dart';
+import 'member_markers.dart';
 import 'models.dart';
 import 'pistes.dart';
 import 'resorts.dart';
@@ -102,6 +103,10 @@ class _GroupMapPageState extends State<GroupMapPage>
 
   /// Latest fix received, sent or not. Used to recentre on myself.
   PositionFix? _lastFix;
+
+  /// Last valid direction of travel from a local GPS fix (degrees from
+  /// north), for the self marker's arrow. Local only: never sent.
+  double? _myHeading;
   bool _sending = false;
   bool _heartbeatRunning = false;
 
@@ -369,6 +374,15 @@ class _GroupMapPageState extends State<GroupMapPage>
     // Ignore a replayed/cached fix that is not newer than the last one.
     if (!isFixNewer(at: fix.at, lastAt: _lastFix?.at)) return;
     _lastFix = fix;
+    // Keep the last valid heading when this fix has none (standing still);
+    // ignore sub-threshold jitter so not every fix rebuilds the page.
+    final heading = validHeading(
+      heading: position.heading,
+      speed: position.speed,
+    );
+    if (heading != null && headingChanged(_myHeading, heading) && mounted) {
+      setState(() => _myHeading = heading);
+    }
     _pendingFix = fix;
     _pendingAccuracy = position.accuracy;
     _trySend();
@@ -1044,16 +1058,24 @@ class _GroupMapPageState extends State<GroupMapPage>
                   markers: [
                     for (final member in state.members)
                       if (member.hasPosition)
+                        // Centre-aligned: the symbol's centre is the
+                        // member's coordinate (see member_markers.dart).
                         Marker(
                           point: member.position!,
-                          width: 120,
-                          height: 64,
-                          alignment: Alignment.topCenter,
-                          child: _MemberPin(
-                            member: member,
-                            isMe: member.memberId == state.myMemberId,
-                            now: now,
-                          ),
+                          width: kMemberMarkerWidth,
+                          height: kMemberMarkerHeight,
+                          child: member.memberId == state.myMemberId
+                              ? SelfMarker(
+                                  name: member.name,
+                                  updatedAt: member.updatedAt!,
+                                  now: now,
+                                  headingDegrees: _myHeading,
+                                )
+                              : FriendMarker(
+                                  name: member.name,
+                                  updatedAt: member.updatedAt!,
+                                  now: now,
+                                ),
                         ),
                   ],
                 ),
@@ -1193,57 +1215,6 @@ class _GroupMapPageState extends State<GroupMapPage>
           ],
         ),
       ),
-    );
-  }
-}
-
-class _MemberPin extends StatelessWidget {
-  const _MemberPin({
-    required this.member,
-    required this.isMe,
-    required this.now,
-  });
-
-  final MemberState member;
-  final bool isMe;
-  final DateTime now;
-
-  @override
-  Widget build(BuildContext context) {
-    final updatedAt = member.updatedAt!;
-    final tier = freshnessTier(updatedAt, now);
-    final Color color;
-    if (isMe) {
-      color = tier == FreshnessTier.stale
-          ? Colors.grey
-          : Colors.orange.shade800;
-    } else {
-      color = switch (tier) {
-        FreshnessTier.fresh => Colors.blue,
-        FreshnessTier.fading => Colors.blue.withValues(alpha: 0.45),
-        FreshnessTier.stale => Colors.grey,
-      };
-    }
-    final label = tier == FreshnessTier.stale
-        ? staleLabel(updatedAt, now)
-        : freshnessLabel(updatedAt, now);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.9),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Text(
-            '${member.name}・$label',
-            style: const TextStyle(fontSize: 11),
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-        Icon(Icons.location_pin, color: color, size: 32),
-      ],
     );
   }
 }
