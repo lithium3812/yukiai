@@ -3,8 +3,9 @@ import contextlib
 import io
 import json
 import unittest
+from unittest import mock
 
-from shapely.geometry import Point, Polygon
+from shapely.geometry import LineString, Point, Polygon
 
 from helpers import REPO, Shiga, fp
 
@@ -84,6 +85,30 @@ class CourseLabelTest(unittest.TestCase):
         self.assertEqual(out[0]["length_m"], 480)  # long side of the rectangle
         self.assertTrue(Polygon([(0, 0), (120, 0), (120, 480), (0, 480)]).contains(
             Point(utm(out[0]).x - X0, utm(out[0]).y - Y0)))
+
+    def test_degenerate_rotated_rectangle_does_not_crash(self):
+        # minimum_rotated_rectangle can collapse to a LineString or Point
+        # (no .exterior) for slivers; forced here, as real slivers rarely
+        # reproduce it deterministically.
+        def patched(rect):
+            return mock.patch.object(Polygon, "minimum_rotated_rectangle",
+                                     new_callable=mock.PropertyMock, return_value=rect)
+        with patched(LineString([(0, 0), (0, 300)])):
+            out, _ = labels([square("Sliver", 1, 300)])
+        self.assertEqual([(l["name"], l["length_m"]) for l in out], [("Sliver", 300)])
+        with patched(Point(0, 0)):
+            out, stats = labels([square("Dot", 1, 300)])
+        self.assertEqual(out, [])
+        self.assertEqual(stats["short"], [])
+
+    def test_short_course_log_never_reaches_the_threshold(self):
+        _, stats = labels([line("Almost", fp.MIN_COURSE_LABEL_M - 0.3)])
+        self.assertEqual(stats["short"], [("Almost", int(fp.MIN_COURSE_LABEL_M) - 1)])
+
+    def test_variants_of_a_short_course_are_not_reported(self):
+        _, stats = labels([line("Tiny 1", 100), line("Tiny1", 90, dy=20)])
+        self.assertEqual(stats["variants"], {})
+        self.assertEqual([n for n, _ in stats["short"]], ["Tiny 1"])
 
     def test_longer_centerline_beats_polygon(self):
         out, _ = labels([square("Run", 100, 300), line("Run", 400, "expert", dy=-50)])

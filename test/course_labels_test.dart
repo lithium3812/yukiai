@@ -138,6 +138,34 @@ void main() {
       expect(fill.fontWeight, FontWeight.w500);
     });
 
+    testWidgets('same-named courses keep their own difficulty colours', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _map(
+          zoom: 15,
+          courses: [
+            _course('Family', 800, difficulty: 'easy', point: _at(0, 150)),
+            _course(
+              'Family',
+              600,
+              difficulty: 'advanced',
+              point: _at(0, -150),
+            ),
+          ],
+        ),
+      );
+      await tester.pump();
+      final texts = tester.widgetList<Text>(find.text('Family')).toList();
+      // Halo + fill per label; fills carry the non-null difficulty colours.
+      expect(texts, hasLength(4));
+      final fills = {
+        for (final t in texts)
+          if (t.style?.foreground == null) t.style!.color,
+      };
+      expect(fills, {const Color(0xFF2E7D32), const Color(0xFF212121)});
+    });
+
     testWidgets('a lift label wins over a longer course at the same spot', (
       tester,
     ) async {

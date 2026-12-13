@@ -131,17 +131,22 @@ class LiftLabel extends StatelessWidget {
 }
 
 /// A label to place, independent of the camera: its text, its length
-/// in metres (longer wins collisions) and the map point it is centred on.
+/// in metres (longer wins collisions), the map point it is centred on
+/// and an optional [tag] (e.g. the course it labels) that travels with
+/// it through placement, so per-label data never has to be looked up by
+/// the label text (which need not be unique).
 class LabelSource {
-  const LabelSource(this.label, this.length, this.point);
+  const LabelSource(this.label, this.length, this.point, {this.tag});
 
   final String label;
   final double length;
   final LatLng point;
+  final Object? tag;
 }
 
-/// An accepted label: its screen-space candidate and its map anchor.
-typedef PlacedLabel = ({LiftLabelCandidate candidate, LatLng point});
+/// An accepted label: its screen-space candidate and the source it was
+/// placed from (map anchor and tag).
+typedef PlacedLabel = ({LiftLabelCandidate candidate, LabelSource source});
 
 // Text sizes never change for a given label, style and text scale.
 final Map<(String, TextStyle, TextScaler), Size> _labelSizes = {};
@@ -170,7 +175,7 @@ List<PlacedLabel> placeLabels({
   List<Rect> blocked = const [],
 }) {
   // Keyed by candidate identity, so duplicate names cannot collide.
-  final points = Map<LiftLabelCandidate, LatLng>.identity();
+  final placedFrom = Map<LiftLabelCandidate, LabelSource>.identity();
   final candidates = <LiftLabelCandidate>[];
   for (final source in sources) {
     final size = _measureLabel(source.label, style, textScaler);
@@ -183,7 +188,7 @@ List<PlacedLabel> placeLabels({
         height: size.height + 2 * kLiftLabelPadding,
       ),
     );
-    points[candidate] = source.point;
+    placedFrom[candidate] = source;
     candidates.add(candidate);
   }
   final viewport = Offset.zero & camera.nonRotatedSize;
@@ -193,7 +198,7 @@ List<PlacedLabel> placeLabels({
       viewport,
       blocked: blocked,
     ))
-      (candidate: candidate, point: points[candidate]!),
+      (candidate: candidate, source: placedFrom[candidate]!),
   ];
 }
 
@@ -225,18 +230,18 @@ List<PlacedLabel> placeLiftLabels(
 /// Placed labels as an upright, pointer-transparent [MarkerLayer].
 Widget labelMarkerLayer(
   List<PlacedLabel> placed,
-  Widget Function(String label) builder,
+  Widget Function(PlacedLabel placed) builder,
 ) => IgnorePointer(
   child: MarkerLayer(
     // Labels stay upright on screen, matching the screen-space rects.
     rotate: true,
     markers: [
-      for (final (:candidate, :point) in placed)
+      for (final label in placed)
         Marker(
-          point: point,
-          width: candidate.rect.width,
-          height: candidate.rect.height,
-          child: Center(child: builder(candidate.label)),
+          point: label.source.point,
+          width: label.candidate.rect.width,
+          height: label.candidate.rect.height,
+          child: Center(child: builder(label)),
         ),
     ],
   ),
@@ -271,7 +276,7 @@ class LiftLabelLayer extends StatelessWidget {
     if (placed.isEmpty) return const SizedBox.shrink();
     return labelMarkerLayer(
       placed,
-      (label) => LiftLabel(label, fontSize: fontSize),
+      (placed) => LiftLabel(placed.candidate.label, fontSize: fontSize),
     );
   }
 }

@@ -46,7 +46,7 @@ List<PlacedLabel> placeCourseLabels(
     camera: camera,
     sources: _sources[courses] ??= [
       for (final course in courses)
-        LabelSource(course.name, course.length, course.point),
+        LabelSource(course.name, course.length, course.point, tag: course),
     ],
     style: LiftLabel.textStyle.copyWith(
       fontSize: kCourseLabelFontSize,
@@ -83,7 +83,9 @@ class CourseLabelLayer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final camera = MapCamera.of(context);
-    if (!courseLabelsVisible(camera.zoom)) return const SizedBox.shrink();
+    if (courses.isEmpty || !courseLabelsVisible(camera.zoom)) {
+      return const SizedBox.shrink();
+    }
     final scaler = MediaQuery.textScalerOf(context);
     final liftRects = [
       for (final placed in placeLiftLabels(
@@ -101,16 +103,15 @@ class CourseLabelLayer extends StatelessWidget {
       liftLabelRects: liftRects,
     );
     if (placed.isEmpty) return const SizedBox.shrink();
-    final difficulties = {
-      for (final course in courses) course.name: course.difficulty,
-    };
     return labelMarkerLayer(
       placed,
+      // Difficulty travels with each placed label: course names need not
+      // be unique (e.g. the same name in two areas of a cluster).
       (label) => LiftLabel(
-        label,
+        label.candidate.label,
         fontSize: kCourseLabelFontSize,
         fontWeight: kCourseLabelFontWeight,
-        color: courseLabelColor(difficulties[label]),
+        color: courseLabelColor((label.source.tag as CourseLabel).difficulty),
       ),
     );
   }

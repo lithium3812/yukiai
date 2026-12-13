@@ -115,7 +115,9 @@ Output features:
     supplies name, difficulty and anchor: a centerline's length is its
     length and its anchor the point at half its length; a polygon's
     length is the long side of its minimum rotated rectangle and its
-    anchor shapely's representative_point() (always inside). Unnamed and
+    anchor shapely's representative_point() (always inside); if that
+    rectangle degenerates to a line its length is used, to a point the
+    way is skipped. Unnamed and
     connection ways get no label, nor do courses whose longest member is
     shorter than MIN_COURSE_LABEL_M. length_m is whole metres; the app
     lets longer courses win label collisions. Sorted by length desc,
@@ -482,9 +484,17 @@ def _course_member(p, to_utm):
         poly = transform(to_utm, Polygon(p["coords"])).buffer(0)
         if poly.is_empty:
             return None
-        ring = list(poly.minimum_rotated_rectangle.exterior.coords)
-        sides = [math.dist(ring[i], ring[i + 1]) for i in range(len(ring) - 1)]
-        return max(sides), poly.representative_point(), True
+        rect = poly.minimum_rotated_rectangle
+        # A sliver that survives buffer(0) can still have a degenerate
+        # rectangle: a LineString (collinear) or Point, with no exterior.
+        if rect.geom_type == "Polygon":
+            ring = list(rect.exterior.coords)
+            length = max(math.dist(ring[i], ring[i + 1]) for i in range(len(ring) - 1))
+        elif rect.geom_type == "LineString":
+            length = rect.length
+        else:
+            return None
+        return length, poly.representative_point(), True
     line = transform(to_utm, LineString(p["coords"]))
     return line.length, line.interpolate(0.5, normalized=True), False
 
@@ -514,12 +524,14 @@ def course_labels(pistes, to_utm, to_wgs):
     for members in groups.values():
         members.sort(key=lambda m: m[:6])  # longest; centerline before polygon on a tie
         neg_len, _, name, _, x, y, p = members[0]
+        if -neg_len < MIN_COURSE_LABEL_M:
+            # Floored, so the log never shows a skipped course at >= the
+            # threshold (149.7 m would round to 150).
+            stats["short"].append((name, math.floor(-neg_len)))
+            continue
         others = sorted({m[2] for m in members} - {name})
         if others:
             stats["variants"][name] = others
-        if -neg_len < MIN_COURSE_LABEL_M:
-            stats["short"].append((name, round(-neg_len)))
-            continue
         pt = transform(to_wgs, Point(x, y))
         labels.append({"name": name, "difficulty": p["difficulty"],
                        "length_m": int(round(-neg_len)),
