@@ -45,7 +45,8 @@ identical to the one in the availability-sharing app's repository.
   each document at 40,000). The Gemini CLI agent that read files turn after
   turn hit the input-token quota, so it is not used. Gemini gets no GitHub
   token; a separate step posts the comment, with the tokens used.
-- The model defaults to `gemini-3.8-flash`; set the repository variable
+- The model defaults to `gemini-4-neon` (Flash gave too many off-target
+  findings); set the repository variable
   `GEMINI_MODEL` to change it.
 - To review an existing PR: Actions > "Gemini PR review" > "Run workflow",
   with the PR number.
