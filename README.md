@@ -27,3 +27,21 @@ samples, guidance on mobile development, and a full API reference.
   `yukiai-debug-apk` artifact from the Actions run.
 - MVP scope: invite-link day groups, friend pins with freshness display
   ("○分前"), one meeting pin, 6 canned messages. No course/lift matching yet.
+
+## Automatic PR review (Gemini)
+
+`.github/workflows/gemini-review.yml` runs Gemini on every pull request
+(opened, updated, reopened) and posts its review as a PR comment, so Muse
+and Claude read the same review and fix only the valid points on the
+branch. Gemini's approval alone never merges a PR. The workflow file is
+identical to the one in the availability-sharing app's repository.
+
+- Needs the repository secret `GEMINI_API_KEY` (a Google AI Studio API
+  key), registered by the owner under Settings > Secrets and variables >
+  Actions > New repository secret, never passed through chat. Without it
+  the workflow skips with a notice and succeeds.
+- Gemini reads the PR title and description, the diff, `CLAUDE.md`,
+  `README.md`, and other repository files when needed. It gets read-only
+  tools and no GitHub token; a separate step posts the comment.
+- To review an existing PR: Actions > "Gemini PR review" > "Run workflow",
+  with the PR number.
