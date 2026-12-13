@@ -374,12 +374,13 @@ class _GroupMapPageState extends State<GroupMapPage>
     // Ignore a replayed/cached fix that is not newer than the last one.
     if (!isFixNewer(at: fix.at, lastAt: _lastFix?.at)) return;
     _lastFix = fix;
-    // Keep the last valid heading when this fix has none (standing still).
+    // Keep the last valid heading when this fix has none (standing still);
+    // ignore sub-threshold jitter so not every fix rebuilds the page.
     final heading = validHeading(
       heading: position.heading,
       speed: position.speed,
     );
-    if (heading != null && heading != _myHeading && mounted) {
+    if (heading != null && headingChanged(_myHeading, heading) && mounted) {
       setState(() => _myHeading = heading);
     }
     _pendingFix = fix;

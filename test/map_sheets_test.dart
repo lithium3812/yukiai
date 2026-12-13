@@ -174,8 +174,24 @@ void main() {
 
     expect(find.byType(SelfMarker), findsOneWidget);
     expect(find.byType(FriendMarker), findsOneWidget);
-    expect(find.textContaining('ゆき・'), findsOneWidget);
-    expect(find.textContaining('あい・'), findsOneWidget);
+    // Chip = name part + '・freshness' part (only the name ellipsizes).
+    expect(
+      find.descendant(of: find.byType(SelfMarker), matching: find.text('ゆき')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: find.byType(FriendMarker), matching: find.text('あい')),
+      findsOneWidget,
+    );
+    for (final marker in [SelfMarker, FriendMarker]) {
+      expect(
+        find.descendant(
+          of: find.byType(marker),
+          matching: find.textContaining('・'),
+        ),
+        findsOneWidget,
+      );
+    }
     expect(find.byIcon(Icons.location_pin), findsNothing);
     await _unmount(tester);
   });

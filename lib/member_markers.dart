@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:material_ui/material_ui.dart';
 
 import 'freshness.dart';
@@ -13,8 +14,8 @@ import 'freshness.dart';
 ///   valid heading the map page remembered).
 /// - Friend: a coloured dot with a white border and a soft halo.
 ///
-/// Both carry the same name + freshness chip above the symbol. The
-/// marker box is laid out symmetrically around the symbol, so with
+/// Both carry the same name + freshness chip above the symbol (only the
+/// name is ever ellipsized). The marker box is laid out symmetrically around the symbol, so with
 /// [Alignment.center] (flutter_map's default) the symbol's centre sits
 /// exactly on the member's coordinate and the chip floats above it.
 
@@ -57,18 +58,92 @@ double? validHeading({required double heading, required double speed}) {
   return heading == 360 ? 0 : heading;
 }
 
-String _chipText(String name, DateTime updatedAt, DateTime now) {
-  final label = freshnessTier(updatedAt, now) == FreshnessTier.stale
-      ? staleLabel(updatedAt, now)
-      : freshnessLabel(updatedAt, now);
-  return '$name・$label';
+/// Smallest heading change (degrees) worth redrawing the self arrow for.
+/// GPS course jitters by a degree or two between fixes; each update
+/// rebuilds the map page, so smaller changes are ignored.
+const double kHeadingUpdateThreshold = 3;
+
+/// Whether [next] differs enough from the shown [previous] heading to
+/// update the arrow. Compares the shortest angle, so 359 -> 1 is 2 deg.
+/// No previous heading (arrow still points up) always updates.
+bool headingChanged(double? previous, double next) {
+  if (previous == null) return true;
+  final diff = (next - previous).abs() % 360;
+  return math.min(diff, 360 - diff) >= kHeadingUpdateThreshold;
+}
+
+/// Widest the name part of a chip may be at text scale 1.0 (scaled with
+/// the user's text size). Longer names are ellipsized; the freshness
+/// part after the name is never truncated.
+const double kMemberNameMaxWidth = 64;
+
+String _freshnessText(DateTime updatedAt, DateTime now) =>
+    freshnessTier(updatedAt, now) == FreshnessTier.stale
+    ? staleLabel(updatedAt, now)
+    : freshnessLabel(updatedAt, now);
+
+/// Name + freshness chip. Only the name can be ellipsized; the
+/// freshness ("・15分前（最終確認 12:00）") always shows in full, so an
+/// old position can never look new because its age was cut off.
+class _Chip extends StatelessWidget {
+  const _Chip({required this.name, required this.freshness});
+
+  final String name;
+  final String freshness;
+
+  @override
+  Widget build(BuildContext context) {
+    const style = TextStyle(fontSize: 11);
+    final nameMax = MediaQuery.textScalerOf(context).scale(kMemberNameMaxWidth);
+    return Container(
+      key: const ValueKey('member-marker-chip'),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.9),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: nameMax),
+            child: Text(
+              name,
+              key: const ValueKey('member-marker-name'),
+              style: style,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          Text(
+            '・$freshness',
+            key: const ValueKey('member-marker-freshness'),
+            style: style,
+            maxLines: 1,
+            softWrap: false,
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Symbol centred in the marker box, chip directly above it.
+///
+/// The box size is fixed (flutter_map needs it) and symmetric around the
+/// symbol, but the chip is not confined to it: it is anchored by its
+/// bottom edge to the top of the symbol and may grow upwards (large text
+/// scale) and sideways (long stale label) past the box without being
+/// clipped. It is painted after the symbol, so it sits above the halo.
 class _MarkerFrame extends StatelessWidget {
-  const _MarkerFrame({required this.chipText, required this.symbol});
+  const _MarkerFrame({
+    required this.name,
+    required this.freshness,
+    required this.symbol,
+  });
 
-  final String chipText;
+  final String name;
+  final String freshness;
   final Widget symbol;
 
   @override
@@ -80,29 +155,20 @@ class _MarkerFrame extends StatelessWidget {
         alignment: Alignment.center,
         clipBehavior: Clip.none,
         children: [
+          SizedBox.square(dimension: kMemberSymbolSize, child: symbol),
           Positioned(
             left: 0,
             right: 0,
-            top: 0,
-            height: kMemberLabelSlot,
-            child: Align(
+            // Bottom of the chip = top of the symbol.
+            bottom: kMemberLabelSlot + kMemberSymbolSize,
+            child: OverflowBox(
+              minWidth: 0,
+              maxWidth: double.infinity,
+              fit: OverflowBoxFit.deferToChild,
               alignment: Alignment.bottomCenter,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.9),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  chipText,
-                  style: const TextStyle(fontSize: 11),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
+              child: _Chip(name: name, freshness: freshness),
             ),
           ),
-          SizedBox.square(dimension: kMemberSymbolSize, child: symbol),
         ],
       ),
     );
@@ -131,7 +197,8 @@ class SelfMarker extends StatelessWidget {
     final stale = freshnessTier(updatedAt, now) == FreshnessTier.stale;
     final color = stale ? Colors.grey : kSelfColor;
     return _MarkerFrame(
-      chipText: _chipText(name, updatedAt, now),
+      name: name,
+      freshness: _freshnessText(updatedAt, now),
       symbol: DecoratedBox(
         key: const ValueKey('self-marker'),
         decoration: BoxDecoration(
@@ -178,7 +245,8 @@ class FriendMarker extends StatelessWidget {
   Widget build(BuildContext context) {
     final color = friendColor(freshnessTier(updatedAt, now));
     return _MarkerFrame(
-      chipText: _chipText(name, updatedAt, now),
+      name: name,
+      freshness: _freshnessText(updatedAt, now),
       symbol: Center(
         child: Container(
           key: const ValueKey('friend-marker-dot'),
