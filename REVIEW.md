@@ -20,7 +20,8 @@ and what to skip.
 - Personal data: no names, emails, accounts, or advertising IDs anywhere. The
   only identifier is the on-device random UUID.
 - Database changes only through new files in `supabase/migrations/`. Flag edits
-  to a merged migration, DDL outside migrations, and destructive statements
+  to a merged migration, any change under `supabase/legacy/**` (frozen history),
+  DDL outside migrations, and destructive statements
   without a `-- destructive-approved: <reason>` header.
 - Group expiry (next morning 05:00 JST, computed server-side) and the rule
   that a group carries its resort; joiners never choose one.
@@ -31,7 +32,7 @@ and what to skip.
 ## Skip
 
 - Generated files, lockfiles, and vendored code: `assets/**`, `tool/raw/**`,
-  `pubspec.lock`, `supabase/legacy/**` (frozen history).
+  `pubspec.lock`.
 - Formatting and lint issues that CI already enforces.
 - Style preferences that do not hide a bug.
 - Intentional values documented in `CLAUDE.md` (for example piste fill alpha

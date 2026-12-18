@@ -257,7 +257,7 @@ jobs:
 
           # REVIEW.md（レビュー基準）は背景ファイルではなく指示として渡す。
           # PR自身の変更分を読む：基準を変更するPRは新しい基準でレビューされるのが意図通り。
-          if [ -f REVIEW.md ]; then
+          if [ -f REVIEW.md ] && [ ! -L REVIEW.md ]; then
             {
               echo
               echo "Repository review instructions (REVIEW.md) follow. They override the"
