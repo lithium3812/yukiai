@@ -48,6 +48,8 @@ identical to the one in the availability-sharing app's repository.
      (rules, plans, ADRs; edit that list to change what is sent);
   4. the full content of each changed file after the change, with line numbers;
   5. the diff.
+  `REVIEW.md` at the repository root is appended to the system instruction
+  as review criteria, so it does not need an entry in `context-files.txt`.
   Sizes are capped (diff 200,000 characters; background file 40,000 each,
   150,000 total; issue 20,000; changed file 60,000 each, 300,000 total), and
   Gemini is told when something was cut. Notion is not read, so put links and
