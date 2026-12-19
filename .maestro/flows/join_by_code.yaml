@@ -10,10 +10,20 @@ name: 招待コードで参加する
 - tapOn:
     id: name-field
 - inputText: Joiner
+- hideKeyboard
+# The join form sits below the fold on a phone-sized screen.
+- scrollUntilVisible:
+    element:
+      id: invite-code-field
+    direction: DOWN
 - tapOn:
     id: invite-code-field
 - inputText: ${INVITE_CODE}
 - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: join-group-button
+    direction: DOWN
 - tapOn:
     id: join-group-button
 - extendedWaitUntil:
@@ -25,5 +35,6 @@ name: 招待コードで参加する
 - extendedWaitUntil:
     visible: "招待コード：${INVITE_CODE}"
     timeout: 15000
-- assertVisible: "Joiner（自分）"
-- assertVisible: "Host・ホスト"
+# Member rows read as one element (name + freshness line).
+- assertVisible: "(?s)Joiner（自分）.*"
+- assertVisible: "(?s)Host・ホスト.*"

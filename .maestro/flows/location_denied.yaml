@@ -13,13 +13,11 @@ name: 位置情報を拒否しても使える
 - hideKeyboard
 - tapOn:
     id: create-group-button
-- extendedWaitUntil:
-    visible: 合流マップ
-    timeout: 30000
-# Android may ask again (system dialog) or answer "denied" at once.
+# Android may show its permission dialog over the map (which then hides
+# the map from Maestro) or answer "denied" at once with the app's notice.
 - extendedWaitUntil:
     visible: "Don.t allow|位置情報の許可がないため、自分の位置を共有できません"
-    timeout: 15000
+    timeout: 30000
 - runFlow:
     when:
       visible: "Don.t allow"
@@ -28,9 +26,10 @@ name: 位置情報を拒否しても使える
 - extendedWaitUntil:
     visible: 位置情報の許可がないため、自分の位置を共有できません
     timeout: 15000
+- assertVisible: 合流マップ
 - tapOn: 定型文
 - assertVisible: まだメッセージはありません
 - pressKey: back
 - tapOn: メンバー
-- assertVisible: "NoLocation（自分）・ホスト"
-- assertVisible: 位置未取得
+# A member row reads as one element: name, then the freshness line.
+- assertVisible: "(?s)NoLocation（自分）・ホスト.*位置未取得.*"

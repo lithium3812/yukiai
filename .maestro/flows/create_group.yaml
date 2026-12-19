@@ -22,4 +22,6 @@ name: グループを作る
     visible: "招待コード：.+"
     timeout: 15000
 - assertVisible: "グループ終了：.+"
-- assertVisible: "Tester（自分）・ホスト"
+# A member row reads as one element (name + freshness line), so match
+# its start.
+- assertVisible: "(?s)Tester（自分）・ホスト.*"

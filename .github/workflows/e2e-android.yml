@@ -41,6 +41,8 @@ env:
   # Same pin as db-ci.yml; bump together.
   SUPABASE_CLI_VERSION: "3.6.0"
   MAESTRO_VERSION: "2.14.0"
+  # No usage analytics from CI.
+  MAESTRO_CLI_NO_ANALYTICS: "1"
 
 jobs:
   e2e:
@@ -144,6 +146,9 @@ jobs:
 
       - name: Upload recordings and logs (failure or flaky pass)
         if: always()
+        # The account's artifact storage can be full (APK artifacts); that
+        # must not turn a passing run red.
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: e2e-android
