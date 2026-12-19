@@ -31,6 +31,8 @@ flutter test
 
 Single test file: `flutter test test/<name>_test.dart`. CI (`ci.yml`) runs the same checks on pushes to `main` and on pull requests into `main`.
 
+UI tests (Maestro, `.maestro/`) run the real debug app on an Android emulator against a local Supabase stack in `e2e-android.yml`, on pull requests that touch the app or the database. They are not a required check; read their result before merging. A pass marked flaky (only on retry) is a test to fix, not a pass.
+
 ## Hard constraints (not visible from the code)
 
 - **No personal data.** No names, emails, accounts, or advertising IDs. The only identifier is a random UUID generated on-device (`lib/device_id.dart`); it resets on reinstall.
