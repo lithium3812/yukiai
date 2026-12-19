@@ -58,10 +58,53 @@ begin
       v_job.schedule, v_job.command, v_job.active;
   end if;
 
+  -- ADR-008 purge job: exactly one, daily 21:17 UTC (06:17 JST).
+  if (select count(*) from cron.job where jobname = 'purge-ended-groups') <> 1 then
+    raise exception 'FAIL: expected exactly one purge-ended-groups cron job';
+  end if;
+  select schedule, command, active into v_job
+  from cron.job where jobname = 'purge-ended-groups';
+  if v_job.schedule is distinct from '17 21 * * *'
+     or v_job.command not like '%public._purge_ended_groups()%'
+     or v_job.command is null
+     or v_job.active is not true then
+    raise exception 'FAIL: purge job wrong: % / % / %',
+      v_job.schedule, v_job.command, v_job.active;
+  end if;
+
+  -- ADR-008: raw history must survive member deletion (no FK to members).
+  if exists (select 1 from pg_constraint
+             where contype = 'f'
+               and conrelid = 'public.position_history'::regclass
+               and confrelid = 'public.members'::regclass) then
+    raise exception 'FAIL: position_history still references members';
+  end if;
+
+  -- The ADR-008 tables and helpers are closed to service_role as well
+  -- (production revokes it; a rebuilt database must match, Issue #13).
+  select string_agg(format('%s %s', t, priv), ', ') into v_missing
+  from unnest(array['device_visits', 'group_stats']) t
+  cross join unnest(array['select', 'insert', 'update', 'delete', 'truncate',
+                          'references', 'trigger']) priv
+  where has_table_privilege('service_role', 'public.' || t, priv);
+  if v_missing is not null then
+    raise exception 'FAIL: service_role table privileges: %', v_missing;
+  end if;
+  select string_agg(f, ', ') into v_missing
+  from unnest(array['public._group_day(timestamptz)',
+                    'public._record_group_device_visits(uuid)',
+                    'public._end_group_and_record(uuid)',
+                    'public._purge_ended_groups()']) f
+  where has_function_privilege('service_role', f, 'execute');
+  if v_missing is not null then
+    raise exception 'FAIL: service_role can execute: %', v_missing;
+  end if;
+
   -- RLS on for every app table.
   select string_agg(t, ', ') into v_missing
   from unnest(array['resorts', 'groups', 'members', 'positions',
-                    'position_history', 'meeting_pins', 'messages']) t
+                    'position_history', 'meeting_pins', 'messages',
+                    'device_visits', 'group_stats']) t
   where not exists (
     select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where n.nspname = 'public' and c.relname = t and c.relrowsecurity);
@@ -270,6 +313,7 @@ begin
   end if;
 
   perform set_config('smoke.host', v_host, true);
+  perform set_config('smoke.exp', v_exp::text, true);
   perform set_config('smoke.guest', v_guest, true);
   perform set_config('smoke.guest_id', v_guest_id::text, true);
 end;
@@ -282,7 +326,8 @@ declare
   t text;
 begin
   foreach t in array array['resorts', 'groups', 'members', 'positions',
-                           'position_history', 'meeting_pins', 'messages'] loop
+                           'position_history', 'meeting_pins', 'messages',
+                           'device_visits', 'group_stats'] loop
     begin
       execute format('select count(*) from public.%I', t);
       raise exception 'FAIL: anon can read public.%', t;
@@ -307,7 +352,8 @@ declare
   t text;
 begin
   foreach t in array array['resorts', 'groups', 'members', 'positions',
-                           'position_history', 'meeting_pins', 'messages'] loop
+                           'position_history', 'meeting_pins', 'messages',
+                           'device_visits', 'group_stats'] loop
     begin
       execute format('select count(*) from public.%I', t);
       raise exception 'FAIL: authenticated can read public.%', t;
@@ -345,6 +391,32 @@ begin
 end;
 $$;
 
+-- ---------- 4b. device_visits from create/join (as postgres) ----------
+
+do $$
+declare
+  v_day date := (now() at time zone 'Asia/Tokyo')::date;
+begin
+  -- The group's day is the JST creation date (expiry date minus one).
+  if public._group_day(current_setting('smoke.exp')::timestamptz) is distinct from v_day then
+    raise exception 'FAIL: _group_day(%) <> %',
+      current_setting('smoke.exp'), v_day;
+  end if;
+  if (select count(*) from public.device_visits
+      where (device_id, visit_date, resort_id) in
+            (('dev-old', v_day, 'madarao'),
+             ('dev-host', v_day, 'shiga_kogen'),
+             ('dev-guest', v_day, 'shiga_kogen'))) <> 3
+     or (select count(*) from public.device_visits) <> 3 then
+    raise exception 'FAIL: device_visits after create/join: %',
+      (select jsonb_agg(d) from public.device_visits d);
+  end if;
+  if exists (select 1 from public.group_stats) then
+    raise exception 'FAIL: group_stats written before any group ended';
+  end if;
+end;
+$$;
+
 -- ---------- 5. leaving and ending (as anon) ----------
 
 set local role anon;
@@ -372,6 +444,199 @@ end;
 $$;
 
 reset role;
+
+-- ---------- 6. ADR-008: end_group stats, purge, device_visits (as postgres) ----------
+
+-- 6a. end_group (section 5) wrote exactly one stats row; the guest's raw
+-- history survived leave_group and end_group; a purge with no ended
+-- group deletes nothing and does not count the ended group again.
+do $$
+declare
+  v_guest_id uuid := current_setting('smoke.guest_id')::uuid;
+  v_day date := (now() at time zone 'Asia/Tokyo')::date;
+  v_n int;
+begin
+  if (select count(*) from public.group_stats) <> 1
+     or not exists (select 1 from public.group_stats
+                    where stat_date = v_day and resort_id = 'shiga_kogen'
+                      and member_count = 1) then
+    raise exception 'FAIL: end_group stats: %',
+      (select jsonb_agg(s) from public.group_stats s);
+  end if;
+  if (select count(*) from public.position_history where member_id = v_guest_id) <> 2 then
+    raise exception 'FAIL: raw history lost when the member left / group ended';
+  end if;
+  v_n := public._purge_ended_groups();
+  if v_n <> 0 or (select count(*) from public.group_stats) <> 1 then
+    raise exception 'FAIL: purge after end_group: deleted %, stats %',
+      v_n, (select count(*) from public.group_stats);
+  end if;
+  -- The live 'Old' group is untouched.
+  if (select count(*) from public.groups) <> 1 then
+    raise exception 'FAIL: live group deleted by purge';
+  end if;
+end;
+$$;
+
+-- 6b. Same device + day + resort is one device_visits row (via the RPCs).
+set local role anon;
+
+do $$
+declare
+  r jsonb;
+begin
+  r := public.create_group('H2', 'dev-host', 'shiga_kogen');
+  if r ? 'error' then raise exception 'FAIL: create_group H2: %', r; end if;
+  perform set_config('smoke.h2', r->>'member_token', true);
+  r := public.join_group(r->>'group_token', 'G2', 'dev-host');
+  if r ? 'error' then raise exception 'FAIL: join_group G2: %', r; end if;
+  r := public.create_group('H3', 'dev-host', 'madarao');
+  if r ? 'error' then raise exception 'FAIL: create_group H3: %', r; end if;
+end;
+$$;
+
+reset role;
+
+do $$
+declare
+  v_day date := (now() at time zone 'Asia/Tokyo')::date;
+begin
+  if (select count(*) from public.device_visits
+      where device_id = 'dev-host' and visit_date = v_day
+        and resort_id = 'shiga_kogen') <> 1 then
+    raise exception 'FAIL: duplicate device_visits for same device/day/resort';
+  end if;
+  if (select count(*) from public.device_visits where device_id = 'dev-host') <> 2 then
+    raise exception 'FAIL: other resort not a separate device_visits row';
+  end if;
+end;
+$$;
+
+-- 6c. Backfill source and the purge: groups that ended on earlier days,
+-- with members, positions, messages, meeting pin and raw history.
+do $$
+declare
+  v_today date := (now() at time zone 'Asia/Tokyo')::date;
+  -- Ended at 05:00 JST three days ago -> the group's day is today - 4.
+  v_exp_a timestamptz := ((v_today - 3)::timestamp + interval '5 hours') at time zone 'Asia/Tokyo';
+  -- Ended at 05:00 JST two days ago -> the group's day is today - 3.
+  v_exp_b timestamptz := ((v_today - 2)::timestamp + interval '5 hours') at time zone 'Asia/Tokyo';
+  v_a uuid; v_a2 uuid; v_b uuid;
+  v_m1 uuid; v_m2 uuid;
+  v_live int;
+  v_hist int;
+  v_stats int;
+  v_n int;
+begin
+  insert into public.groups (token, expires_at, resort_id)
+  values ('SMOKEAAAAAAA', v_exp_a, 'madarao') returning id into v_a;
+  insert into public.groups (token, expires_at, resort_id)
+  values ('SMOKEAAAAAA2', v_exp_a, 'madarao') returning id into v_a2;
+  insert into public.groups (token, expires_at, resort_id)
+  values ('SMOKEBBBBBBB', v_exp_b, 'madarao') returning id into v_b;
+
+  -- Group A: dev-a twice (re-joined), one null and one '' device id.
+  insert into public.members (group_id, name, member_token, is_host, device_id)
+  values (v_a, 'A1', 'smoke-a1', true, 'dev-a') returning id into v_m1;
+  insert into public.members (group_id, name, member_token, is_host, device_id)
+  values (v_a, 'A2', 'smoke-a2', false, 'dev-a') returning id into v_m2;
+  insert into public.members (group_id, name, member_token, is_host, device_id)
+  values (v_a, 'A3', 'smoke-a3', false, null),
+         (v_a, 'A4', 'smoke-a4', false, '');
+  -- Group A2: same day and resort as A, same device.
+  insert into public.members (group_id, name, member_token, is_host, device_id)
+  values (v_a2, 'X1', 'smoke-x1', true, 'dev-a');
+  -- Group B: the next day, same device.
+  insert into public.members (group_id, name, member_token, is_host, device_id)
+  values (v_b, 'B1', 'smoke-b1', true, 'dev-a');
+
+  -- Backfill path (the migration runs this for every existing group).
+  perform public._record_group_device_visits(v_a);
+  perform public._record_group_device_visits(v_a2);
+  perform public._record_group_device_visits(v_b);
+  if (select count(*) from public.device_visits where device_id = 'dev-a') <> 2
+     or not exists (select 1 from public.device_visits
+                    where device_id = 'dev-a' and visit_date = v_today - 4
+                      and resort_id = 'madarao')
+     or not exists (select 1 from public.device_visits
+                    where device_id = 'dev-a' and visit_date = v_today - 3
+                      and resort_id = 'madarao')
+     or exists (select 1 from public.device_visits
+                where device_id is null or device_id = '') then
+    raise exception 'FAIL: backfill device_visits: %',
+      (select jsonb_agg(d) from public.device_visits d where device_id like 'dev-a%');
+  end if;
+
+  -- Session data of group A.
+  insert into public.positions (member_id, lat, lng) values (v_m1, 36.8, 138.3);
+  insert into public.messages (group_id, member_id, code) values (v_a, v_m1, 1);
+  insert into public.meeting_pins (group_id, lat, lng, set_by) values (v_a, 36.8, 138.3, v_m1);
+  insert into public.position_history (member_id, lat, lng, recorded_at)
+  values (v_m1, 36.8, 138.3, now() - interval '3 days'),
+         (v_m2, 36.8, 138.3, now() - interval '3 days');
+
+  select count(*) into v_live from public.groups where expires_at > now();
+  select count(*) into v_hist from public.position_history;
+  select count(*) into v_stats from public.group_stats;
+
+  v_n := public._purge_ended_groups();
+  if v_n <> 3 then
+    raise exception 'FAIL: purge deleted % groups, expected 3', v_n;
+  end if;
+  if exists (select 1 from public.groups where id in (v_a, v_a2, v_b))
+     or exists (select 1 from public.members where group_id in (v_a, v_a2, v_b))
+     or exists (select 1 from public.positions where member_id in (v_m1, v_m2))
+     or exists (select 1 from public.messages where group_id = v_a)
+     or exists (select 1 from public.meeting_pins where group_id = v_a) then
+    raise exception 'FAIL: session data of ended groups survived the purge';
+  end if;
+  if (select count(*) from public.groups where expires_at > now()) <> v_live
+     or exists (select 1 from public.groups where expires_at <= now()) then
+    raise exception 'FAIL: purge touched live groups or left ended ones';
+  end if;
+  if (select count(*) from public.position_history) <> v_hist then
+    raise exception 'FAIL: purge deleted raw position history';
+  end if;
+  -- Stats: one row per group, dated by the group's day (not today).
+  if (select count(*) from public.group_stats) <> v_stats + 3
+     or (select count(*) from public.group_stats
+         where stat_date = v_today - 4 and resort_id = 'madarao') <> 2
+     or not exists (select 1 from public.group_stats
+                    where stat_date = v_today - 4 and member_count = 4)
+     or not exists (select 1 from public.group_stats
+                    where stat_date = v_today - 3 and member_count = 1) then
+    raise exception 'FAIL: purge stats: %',
+      (select jsonb_agg(s) from public.group_stats s);
+  end if;
+  -- device_visits survive group deletion.
+  if (select count(*) from public.device_visits where device_id = 'dev-a') <> 2 then
+    raise exception 'FAIL: device_visits lost with the group';
+  end if;
+
+  -- A second run counts nothing again.
+  v_n := public._purge_ended_groups();
+  if v_n <> 0 or (select count(*) from public.group_stats) <> v_stats + 3 then
+    raise exception 'FAIL: second purge: deleted %, stats %',
+      v_n, (select count(*) from public.group_stats);
+  end if;
+end;
+$$;
+
+-- 6d. device_visits retention: older than 400 days goes, 400 stays.
+do $$
+declare
+  v_today date := (now() at time zone 'Asia/Tokyo')::date;
+begin
+  insert into public.device_visits (device_id, visit_date, resort_id)
+  values ('dev-401', v_today - 401, 'madarao'),
+         ('dev-400', v_today - 400, 'madarao');
+  perform public._purge_ended_groups();
+  if exists (select 1 from public.device_visits where device_id = 'dev-401')
+     or not exists (select 1 from public.device_visits where device_id = 'dev-400') then
+    raise exception 'FAIL: device_visits 400-day retention';
+  end if;
+end;
+$$;
 
 select 'smoke: all checks passed' as result;
 
