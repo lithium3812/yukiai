@@ -46,9 +46,19 @@ adb install -r "$APK"
 # Inside the Madarao camera bounds (kMadarao.center in lib/resorts.dart).
 adb emu geo fix 138.2850 36.8536
 
+# Evidence for subflows/dismiss_always_prompt.yaml: with `all: allow` the
+# app should hold background location ("always"), so its own upgrade
+# prompt never appears. The last flow to run decides what is granted.
+background_grant() {
+  adb shell dumpsys package ski.yukiai.app |
+    grep -m1 'android.permission.ACCESS_BACKGROUND_LOCATION: granted=' |
+    sed 's/^ *//' || echo "ACCESS_BACKGROUND_LOCATION: not listed"
+}
+
 start=$(date +%s)
 if run_flows 1; then
   summary "### UI tests (Android): all flows passed on the first attempt in $(( $(date +%s) - start ))s"
+  summary "After the last flow: $(background_grant)"
   rm -rf "$OUT" # nothing worth keeping
   exit 0
 fi

@@ -98,7 +98,7 @@ void main() {
       (w) => w is Semantics && w.properties.identifier == id,
     );
     expect(
-      find.descendant(of: byId('name-field'), matching: find.byType(TextField)),
+      find.descendant(of: byId('name-field'), matching: find.text('あなたの名前')),
       findsOneWidget,
     );
     expect(
@@ -111,7 +111,7 @@ void main() {
     expect(
       find.descendant(
         of: byId('invite-code-field'),
-        matching: find.byType(TextField),
+        matching: find.text('招待コード'),
       ),
       findsOneWidget,
     );

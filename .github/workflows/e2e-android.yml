@@ -38,7 +38,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Same pin as db-ci.yml; bump together.
+  # Same pin as db-ci.yml and db-deploy.yml (supabase/README.md); bump together.
   SUPABASE_CLI_VERSION: "3.6.0"
   MAESTRO_VERSION: "2.14.0"
   # No usage analytics from CI.
