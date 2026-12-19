@@ -4,4 +4,7 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Debug only: plain HTTP to the local Supabase stack used by the UI
+         tests (.maestro/). See res/xml/network_security_config.xml. -->
+    <application android:networkSecurityConfig="@xml/network_security_config" />
 </manifest>
