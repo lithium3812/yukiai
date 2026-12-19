@@ -1,0 +1,10 @@
+# The app's own "always allow location?" prompt appears once after the
+# first position is sent with "while in use" permission. Not under test
+# here; close it if it is showing.
+appId: ski.yukiai.app
+---
+- runFlow:
+    when:
+      visible: 位置情報を「常に許可」にしませんか
+    commands:
+      - tapOn: 今はしない

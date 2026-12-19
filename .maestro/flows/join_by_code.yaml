@@ -1,0 +1,29 @@
+# Flow 2: join a group by its invite code. The group was created on the
+# local Supabase stack by scripts/create_test_group.sh (INVITE_CODE).
+appId: ski.yukiai.app
+name: 招待コードで参加する
+---
+- launchApp:
+    clearState: true
+    permissions:
+      all: allow
+- tapOn:
+    id: name-field
+- inputText: Joiner
+- tapOn:
+    id: invite-code-field
+- inputText: ${INVITE_CODE}
+- hideKeyboard
+- tapOn:
+    id: join-group-button
+- extendedWaitUntil:
+    visible: 合流マップ
+    timeout: 30000
+- runFlow:
+    file: ../subflows/dismiss_always_prompt.yaml
+- tapOn: メンバー
+- extendedWaitUntil:
+    visible: "招待コード：${INVITE_CODE}"
+    timeout: 15000
+- assertVisible: "Joiner（自分）"
+- assertVisible: "Host・ホスト"
