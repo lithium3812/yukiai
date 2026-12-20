@@ -1,0 +1,27 @@
+# Flow 1: create a group and see its invite code on the map screen.
+appId: ski.yukiai.app
+name: グループを作る
+---
+- launchApp:
+    clearState: true
+    permissions:
+      all: allow
+- tapOn:
+    id: name-field
+- inputText: Tester
+- hideKeyboard
+- tapOn:
+    id: create-group-button
+- extendedWaitUntil:
+    visible: 合流マップ
+    timeout: 30000
+- runFlow:
+    file: ../subflows/dismiss_always_prompt.yaml
+- tapOn: メンバー
+- extendedWaitUntil:
+    visible: "招待コード：.+"
+    timeout: 15000
+- assertVisible: "グループ終了：.+"
+# A member row reads as one element (name + freshness line), so match
+# its start.
+- assertVisible: "(?s)Tester（自分）・ホスト.*"

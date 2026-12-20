@@ -1,0 +1,35 @@
+# Flow 4: with location denied the app still works; it says why the own
+# position is not shared and the member list shows no position.
+appId: ski.yukiai.app
+name: 位置情報を拒否しても使える
+---
+- launchApp:
+    clearState: true
+    permissions:
+      all: deny
+- tapOn:
+    id: name-field
+- inputText: NoLocation
+- hideKeyboard
+- tapOn:
+    id: create-group-button
+# Android may show its permission dialog over the map (which then hides
+# the map from Maestro) or answer "denied" at once with the app's notice.
+- extendedWaitUntil:
+    visible: "Don.t allow|位置情報の許可がないため、自分の位置を共有できません"
+    timeout: 30000
+- runFlow:
+    when:
+      visible: "Don.t allow"
+    commands:
+      - tapOn: "Don.t allow"
+- extendedWaitUntil:
+    visible: 位置情報の許可がないため、自分の位置を共有できません
+    timeout: 15000
+- assertVisible: 合流マップ
+- tapOn: 定型文
+- assertVisible: まだメッセージはありません
+- pressKey: back
+- tapOn: メンバー
+# A member row reads as one element: name, then the freshness line.
+- assertVisible: "(?s)NoLocation（自分）・ホスト.*位置未取得.*"

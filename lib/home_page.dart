@@ -149,14 +149,19 @@ class _HomePageState extends State<HomePage> {
             'グループはその日限りで、翌朝に自動で終了します。',
           ),
           const SizedBox(height: 24),
-          TextField(
-            controller: _nameController,
-            decoration: const InputDecoration(
-              labelText: 'あなたの名前',
-              hintText: '例：けんいち',
-              border: OutlineInputBorder(),
+          Semantics(
+            // UI test id (.maestro/README.md); named by purpose.
+            identifier: 'name-field',
+            container: true,
+            child: TextField(
+              controller: _nameController,
+              decoration: const InputDecoration(
+                labelText: 'あなたの名前',
+                hintText: '例：けんいち',
+                border: OutlineInputBorder(),
+              ),
+              textInputAction: TextInputAction.done,
             ),
-            textInputAction: TextInputAction.done,
           ),
           const SizedBox(height: 32),
           Text('グループを作る', style: Theme.of(context).textTheme.titleMedium),
@@ -180,29 +185,44 @@ class _HomePageState extends State<HomePage> {
             ),
             const SizedBox(height: 8),
           ],
-          FilledButton.icon(
-            onPressed: _busy ? null : _createGroup,
-            icon: const Icon(Icons.group_add),
-            label: const Text('グループを作る'),
+          Semantics(
+            // UI test id (.maestro/README.md); named by purpose.
+            identifier: 'create-group-button',
+            container: true,
+            child: FilledButton.icon(
+              onPressed: _busy ? null : _createGroup,
+              icon: const Icon(Icons.group_add),
+              label: const Text('グループを作る'),
+            ),
           ),
           const SizedBox(height: 36),
           Text('グループに参加する', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
           const Text('招待コード（またはコードを含むメッセージ全体）を貼り付けてください。'),
           const SizedBox(height: 12),
-          TextField(
-            controller: _tokenController,
-            decoration: const InputDecoration(
-              labelText: '招待コード',
-              border: OutlineInputBorder(),
+          Semantics(
+            // UI test id (.maestro/README.md); named by purpose.
+            identifier: 'invite-code-field',
+            container: true,
+            child: TextField(
+              controller: _tokenController,
+              decoration: const InputDecoration(
+                labelText: '招待コード',
+                border: OutlineInputBorder(),
+              ),
+              maxLines: 2,
             ),
-            maxLines: 2,
           ),
           const SizedBox(height: 12),
-          FilledButton.icon(
-            onPressed: _busy ? null : _joinGroup,
-            icon: const Icon(Icons.group),
-            label: const Text('参加する'),
+          Semantics(
+            // UI test id (.maestro/README.md); named by purpose.
+            identifier: 'join-group-button',
+            container: true,
+            child: FilledButton.icon(
+              onPressed: _busy ? null : _joinGroup,
+              icon: const Icon(Icons.group),
+              label: const Text('参加する'),
+            ),
           ),
           if (_busy) ...[
             const SizedBox(height: 24),

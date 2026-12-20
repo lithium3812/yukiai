@@ -179,8 +179,9 @@ For a new or replacement Supabase project:
 Locally (needs Docker): `supabase start` builds the stack from
 `migrations/` + `seed.sql`; `supabase db reset` rebuilds it; then
 `psql postgresql://postgres:postgres@127.0.0.1:54322/postgres -v ON_ERROR_STOP=1 -f supabase/tests/smoke.sql`.
-The CLI version is pinned (`SUPABASE_CLI_VERSION`) in both
-`.github/workflows/db-ci.yml` and `db-deploy.yml`; bump them together.
+The CLI version is pinned (`SUPABASE_CLI_VERSION`) in
+`.github/workflows/db-ci.yml`, `db-deploy.yml` and `e2e-android.yml`; bump
+them together.
 
 ## Never
 

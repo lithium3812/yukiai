@@ -88,6 +88,42 @@ Future<void> _tapCreate(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('UI test ids (.maestro/) stay on the home form controls', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await _pumpHome(tester, _RecordingApi());
+
+    Finder byId(String id) => find.byWidgetPredicate(
+      (w) => w is Semantics && w.properties.identifier == id,
+    );
+    expect(
+      find.descendant(of: byId('name-field'), matching: find.text('あなたの名前')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: byId('create-group-button'),
+        matching: find.widgetWithText(FilledButton, 'グループを作る'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: byId('invite-code-field'),
+        matching: find.text('招待コード'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: byId('join-group-button'),
+        matching: find.widgetWithText(FilledButton, '参加する'),
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('1 resort: no picker, create sends madarao', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final api = _RecordingApi();

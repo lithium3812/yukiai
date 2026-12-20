@@ -7,7 +7,7 @@ Friends separated at a ski resort see each other's live location on a resort map
 Product decisions and their history live in Notion, not in this repo:
 
 - Hub: https://app.notion.com/p/4299bbcfd20d81cf8d83fe93566e2375
-- ADRs (ADR-001 to 015): https://app.notion.com/p/4299bbcfd20d-81c2-b149-f899e229b262
+- ADRs (ADR-001 to 016): https://app.notion.com/p/4299bbcfd20d-81c2-b149-f899e229b262
 
 Read the relevant ADR before changing anything it covers. Key decisions in one line each:
 
@@ -19,6 +19,7 @@ Read the relevant ADR before changing anything it covers. Key decisions in one l
 - ADR-013: lifts drawn as white-cased dark lines with name labels from zoom 14; difficulty legend; piste colours follow the official Madarao map (green/red/black/purple). Its decision 1 (dots at both stations) is superseded by ADR-014. Addendum 2026-12-11 (OSM inclusion policy, `defaults` in `tool/resorts.json`, per-resort overridable): lifts = `chair_lift`/`gondola`/`cable_car`/`mixed_lift` including unnamed ones (drawn without a label); surface lifts, `zip_line`, `goods`, `yes` excluded; `aerialway` kept in the asset and parsed as `LiftLine.aerialway` but every type renders the same. `piste:type=connection` ways become 15 m ribbons merged into the untagged (grey) fill.
 - ADR-014: lift direction — arrowhead at the top station at all zooms, dot at the bottom; uphill chevrons along the line from zoom 15. The generator orients every lift bottom→top from GSI DEM endpoint elevations (fallbacks: OSM station tags, then OSM way order with a warning) and emits `ele_bottom`/`ele_top`/`direction_source` (plan step D5, done 2026-12-11); `test/pistes_test.dart` requires 14/14 Madarao lifts to be `dem`.
 - ADR-015: multi-resort — the creator picks the resort (create-flow picker, shown only when the registry has 2+ resorts) and the group carries it as `resort_id` (see constraints below); one registry entry per ski-connected cluster, not per ski area. Registry (`kResorts` in `lib/resorts.dart`): `madarao`, `shiga_kogen` (志賀高原 central + 焼額山 + 奥志賀, 15 areas; seeded by migration 006). DEV_PANEL builds only also get `tokyo_test` (`kTokyoTest`, 23 wards, min zoom 10.5, no pistes/lifts/hillshade — `pistesAsset` is nullable for this; seeded by migration 007) for field-testing pins/messages away from a resort; `resortRegistry(devPanel:)` builds the list.
+- ADR-016: UI (end-to-end) tests use Maestro, Android first on a GitHub Actions emulator against a local Supabase stack; not a required check; iOS later on Codemagic. See `.maestro/README.md`.
 
 ## Verify your work
 
@@ -30,6 +31,8 @@ flutter test
 ```
 
 Single test file: `flutter test test/<name>_test.dart`. CI (`ci.yml`) runs the same checks on pushes to `main` and on pull requests into `main`.
+
+UI tests (Maestro, `.maestro/`) run the real debug app on an Android emulator against a local Supabase stack in `e2e-android.yml`, on pull requests that touch the app or the database. They are not a required check; read their result before merging. A pass marked flaky (only on retry) is a test to fix, not a pass.
 
 ## Hard constraints (not visible from the code)
 

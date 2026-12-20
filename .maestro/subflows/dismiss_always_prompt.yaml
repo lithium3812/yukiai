@@ -1,0 +1,13 @@
+# The app's own "always allow location?" prompt appears once after the
+# first position is sent, and only while permission is "while in use".
+# The flows launch with `permissions: all: allow`, which on Android also
+# grants ACCESS_BACKGROUND_LOCATION ("always"), so the app skips the
+# prompt; scripts/run_android.sh logs that grant as evidence. This check
+# is only a safety net (e.g. for a future iOS run); it is not under test.
+appId: ski.yukiai.app
+---
+- runFlow:
+    when:
+      visible: 位置情報を「常に許可」にしませんか
+    commands:
+      - tapOn: 今はしない
