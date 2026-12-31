@@ -17,17 +17,22 @@ and what to skip.
 
 ## Always check
 
-- Personal data: no names, emails, accounts, or advertising IDs anywhere. The
-  only identifier is the on-device random UUID.
-- Database changes only through new files in `supabase/migrations/`. Flag edits
-  to a merged migration, any change under `supabase/legacy/**` (frozen history),
-  DDL outside migrations, and destructive statements
-  without a `-- destructive-approved: <reason>` header.
-- Group expiry (next morning 05:00 JST, computed server-side) and the rule
-  that a group carries its resort; joiners never choose one.
+The facts behind these checks live in `CLAUDE.md` (Hard constraints) and
+`.claude/rules/supabase.md`; read them there. Here is only how review treats them.
+
+- Personal data: flag any identifier other than the on-device UUID.
+- Database changes: flag edits to a merged migration, any change under
+  `supabase/legacy/**`, DDL outside `supabase/migrations/`, and destructive
+  statements without a `-- destructive-approved: <reason>` header.
+- Group expiry and the group's resort: flag any change that breaks either
+  rule as `CLAUDE.md` states it.
 - Secrets committed to the repo. The publishable key in `lib/config.dart` is
-  public by design and is not a finding.
+  not a finding.
 - Tests for changed behavior, especially around access rules and migrations.
+- Test deletion, weakening, or changed expected values (removed or skipped
+  tests, loosened assertions, lowered counts or thresholds). Flag each one and
+  ask the PR to say why; a change that makes a failing check pass without
+  fixing the cause is High.
 
 ## Skip
 
@@ -35,10 +40,9 @@ and what to skip.
   `pubspec.lock`.
 - Formatting and lint issues that CI already enforces.
 - Style preferences that do not hide a bug.
-- Intentional values documented in `CLAUDE.md` (for example piste fill alpha
-  up to 0.40 and hatch alpha 0.80 at their slider maximums). Do not flag them
-  as inconsistencies with older ADRs; flag only if the change contradicts the
-  current documented values.
+- Intentional values documented in `CLAUDE.md` (Distribution, tuned values).
+  Do not flag them as inconsistencies with older ADRs; flag only if the change
+  contradicts the current documented values.
 
 ## Evidence
 
